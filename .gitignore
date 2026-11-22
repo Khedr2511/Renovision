@@ -1,3 +1,8 @@
+# Local environment settings
+.env
+
+# Local database and session data
+/backend/data/
 # Logs
 logs
 *.log

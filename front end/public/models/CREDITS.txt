@@ -1,0 +1,15 @@
+Furniture assets from Khronos glTF Sample Assets
+
+SOFA
+Source https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/SheenWoodLeatherSofa
+Original asset by Fran Calvente, 2021, CC0.
+Improvements by Eric Chadwick for Darmstadt Graphics Group GmbH, 2024, CC BY 4.0.
+License https://creativecommons.org/licenses/by/4.0/
+Original files are distributed with this package. The application scales and positions instances for room planning.
+
+ARMCHAIR
+Source https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/SheenChair
+Eric Chadwick for Wayfair, LLC, 2020, CC0.
+License https://creativecommons.org/publicdomain/zero/1.0/
+
+See sofa-source.md and armchair-source.md for the source descriptions and legal sections.
