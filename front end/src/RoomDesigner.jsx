@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import './RoomDesigner.css'
+import RoomScan from './RoomScan.jsx'
 
 const wallHeight = 2.7
 const designStorageKey = 'renovision-room-design-v1'
@@ -1219,6 +1220,7 @@ export default function RoomDesigner() {
   const [search, setSearch] = useState('')
   const [view, setView] = useState('perspective')
   const [resetView, setResetView] = useState(0)
+  const [showScanner, setShowScanner] = useState(false)
 
   const [wallColor, setWallColor] = useState(
     savedDesign?.wallColor ?? '#e5e9ee',
@@ -1366,7 +1368,58 @@ export default function RoomDesigner() {
     setMessage('')
   }
 
+  // Load a room produced by the photo scanner into the editor.
+  function applyScan(scan) {
+    const nextRoom = {
+      length: scan.room.length,
+      width: scan.room.width,
+    }
+
+    const scanned = []
+    let skipped = 0
+
+    for (const item of scan.items) {
+      const fitted = fitPlacement(
+        {
+          id: scanned.length + 1,
+          name: item.name,
+          wall: item.wall,
+          x: item.x,
+          y: item.wall ? item.y : 0,
+          z: item.z,
+          angle: item.angle,
+        },
+        nextRoom,
+      )
+
+      if (fitted) {
+        scanned.push(fitted)
+      } else {
+        skipped += 1
+      }
+    }
+
+    nextId.current = scanned.length
+
+    setType(scan.roomType)
+    setRoom(nextRoom)
+    setPieces(scanned)
+    setWallColor(scan.wallColor)
+    setSelectedId(null)
+    setSearch('')
+    setCatalogTab('floor')
+    setView('perspective')
+    setShowScanner(false)
+
+    setMessage(
+      `Room created from your photos with ${scanned.length} items` +
+      (skipped ? ` (${skipped} did not fit and were left out)` : '') +
+      '. Check the dimensions and drag items to fine-tune.',
+    )
+  }
+
   function resetRoom() {
+    setShowScanner(false)
     setType('')
     setRoom(null)
     setPieces([])
@@ -1439,7 +1492,13 @@ export default function RoomDesigner() {
         )}
       </header>
 
-      {!type ? (
+      {!type && showScanner ? (
+        <RoomScan
+          roomTypes={Object.keys(floorCatalog)}
+          onUseScan={applyScan}
+          onCancel={() => setShowScanner(false)}
+        />
+      ) : !type ? (
         <section
           className="designer-setup"
           aria-labelledby="room-type-heading"
@@ -1460,6 +1519,21 @@ export default function RoomDesigner() {
                 <span aria-hidden="true">↗</span>
               </button>
             ))}
+          </div>
+
+          <div className="room-scan-entry">
+            <p>
+              Have photos of your room? Let our AI build the
+              3D room for you.
+            </p>
+
+            <button
+              type="button"
+              className="designer-primary"
+              onClick={() => setShowScanner(true)}
+            >
+              Scan my room from photos
+            </button>
           </div>
         </section>
       ) : (
