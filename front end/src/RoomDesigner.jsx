@@ -28,42 +28,70 @@ const floorCatalog = {
     'Sofa',
     'Armchair',
     'Coffee table',
+    'Side table',
     'TV stand',
+    'Sideboard',
     'Bookshelf',
+    'Ottoman',
+    'Floor lamp',
+    'Plant',
     'Rug',
   ],
   Bedroom: [
     'Bed',
+    'Single bed',
     'Nightstand',
     'Wardrobe',
     'Dresser',
     'Desk',
+    'Office chair',
+    'Armchair',
+    'Bench',
+    'Floor lamp',
+    'Plant',
     'Rug',
   ],
   Kitchen: [
     'Dining table',
     'Dining chair',
+    'Bar stool',
     'Kitchen island',
     'Cabinet',
+    'Kitchen sink',
+    'Stove',
+    'Dishwasher',
     'Fridge',
+    'Plant',
   ],
   Bathroom: [
     'Vanity',
+    'Toilet',
     'Bathtub',
     'Shower tray',
     'Storage cabinet',
+    'Washing machine',
+    'Laundry basket',
+    'Plant',
   ],
   Office: [
     'Desk',
     'Office chair',
     'Bookshelf',
     'Filing cabinet',
+    'Armchair',
+    'Side table',
+    'Floor lamp',
+    'Plant',
     'Rug',
   ],
 }
 
 const wallCatalog = {
   'Living room': [
+    'Door',
+    'Window',
+    'Large window',
+    'Curtains',
     'Wall shelf',
     'Wall TV',
     'Picture frame',
@@ -71,6 +99,10 @@ const wallCatalog = {
     'Wall light',
   ],
   Bedroom: [
+    'Door',
+    'Window',
+    'Large window',
+    'Curtains',
     'Wall shelf',
     'Mirror',
     'Picture frame',
@@ -78,18 +110,30 @@ const wallCatalog = {
     'Coat rack',
   ],
   Kitchen: [
+    'Door',
+    'Window',
+    'Large window',
+    'Curtains',
     'Wall cabinet',
     'Wall shelf',
     'Wall clock',
     'Coat rack',
   ],
   Bathroom: [
+    'Door',
+    'Window',
+    'Large window',
+    'Curtains',
     'Wall cabinet',
     'Mirror',
     'Towel rack',
     'Wall shelf',
   ],
   Office: [
+    'Door',
+    'Window',
+    'Large window',
+    'Curtains',
     'Wall shelf',
     'Whiteboard',
     'Picture frame',
@@ -132,13 +176,59 @@ const models = {
   'Wall light': [0.23, 0.18, 0.3, '#ffdf9e', 'panel'],
   'Coat rack': [0.6, 0.12, 0.15, '#946543', 'rack'],
   'Towel rack': [0.55, 0.15, 0.12, '#b6c6ca', 'rack'],
+  'Side table': [0.5, 0.5, 0.55, '#946543', 'table'],
+  Sideboard: [1.6, 0.45, 0.8, '#8a6447', 'cabinet'],
+  Ottoman: [0.6, 0.6, 0.42, '#b07a55', 'cushion'],
+  'Floor lamp': [0.4, 0.4, 1.6, '#f3e3bf', 'lamp'],
+  Plant: [0.45, 0.45, 1.1, '#3f7a45', 'plant'],
+  'Single bed': [0.95, 2.0, 0.8, '#9aa9b3', 'bed'],
+  Bench: [1.2, 0.4, 0.45, '#946543', 'table'],
+  'Bar stool': [0.4, 0.4, 0.75, '#53646d', 'table'],
+  'Kitchen sink': [1.2, 0.6, 0.9, '#b49d88', 'sink'],
+  Stove: [0.6, 0.6, 0.9, '#d5d8da', 'stove'],
+  Dishwasher: [0.6, 0.6, 0.85, '#c9cfd2', 'appliance'],
+  Toilet: [0.4, 0.7, 0.78, '#f2f4f5', 'toilet'],
+  'Washing machine': [0.6, 0.6, 0.85, '#eef1f3', 'washer'],
+  'Laundry basket': [0.45, 0.35, 0.55, '#c9b18f'],
+  Door: [0.9, 0.08, 2.05, '#9a6f4f', 'door'],
+  Window: [1.2, 0.1, 1.2, '#cfd8df', 'window'],
+  'Large window': [2.0, 0.1, 1.5, '#cfd8df', 'window'],
+  Curtains: [1.6, 0.12, 2.3, '#c7b8d6', 'curtain'],
+}
+
+// Wall items that stand on the floor instead of hanging at a chosen height.
+const floorStandingWallItems = new Set(['Door'])
+
+// Starting base height for new wall items, in metres.
+const defaultBaseHeight = {
+  Window: 0.9,
+  'Large window': 0.7,
+  Curtains: 0.25,
+}
+
+// The four walls. Wall items face into the room, so each wall has a fixed
+// rotation: back faces +z, left faces +x, front faces -z, right faces -x.
+const wallSides = ['back', 'left', 'front', 'right']
+
+const wallAngles = {
+  back: 0,
+  left: 90,
+  front: 180,
+  right: 270,
+}
+
+const wallLabels = {
+  back: 'Back wall',
+  left: 'Left wall',
+  front: 'Front wall',
+  right: 'Right wall',
 }
 
 function fitPlacement(item, room) {
   const [width, depth, height] = models[item.name]
 
   const angle = item.wall
-    ? item.wall === 'left' ? 90 : 0
+    ? wallAngles[item.wall]
     : item.angle
 
   const radians = THREE.MathUtils.degToRad(angle)
@@ -167,13 +257,17 @@ function fitPlacement(item, room) {
     angle,
     x: item.wall === 'left'
       ? -maxX
-      : THREE.MathUtils.clamp(item.x, -maxX, maxX),
-    y: item.wall
+      : item.wall === 'right'
+        ? maxX
+        : THREE.MathUtils.clamp(item.x, -maxX, maxX),
+    y: item.wall && !floorStandingWallItems.has(item.name)
       ? THREE.MathUtils.clamp(item.y, 0.1, wallHeight - height)
       : 0,
     z: item.wall === 'back'
       ? -maxZ
-      : THREE.MathUtils.clamp(item.z, -maxZ, maxZ),
+      : item.wall === 'front'
+        ? maxZ
+        : THREE.MathUtils.clamp(item.z, -maxZ, maxZ),
   }
 }
 
@@ -224,7 +318,7 @@ function readSavedDesign() {
       const validPlacement = item.wall === null
         ? floorCatalog[saved.type].includes(item.name)
         : (
-            ['back', 'left'].includes(item.wall) &&
+            wallSides.includes(item.wall) &&
             wallCatalog[saved.type].includes(item.name)
           )
 
@@ -488,6 +582,178 @@ function makeModel(name) {
 
       break
 
+    case 'cushion':
+      box([w, h * 0.85, d], [0, h * 0.425 + 0.06, 0], color, true)
+
+      for (const x of [-w * 0.38, w * 0.38]) {
+        for (const z of [-d * 0.38, d * 0.38]) {
+          box([0.04, 0.06, 0.04], [x, 0.03, z], '#49382d')
+        }
+      }
+
+      break
+
+    case 'lamp': {
+      box([w * 0.7, 0.04, d * 0.7], [0, 0.02, 0], '#3c3f44', true)
+      box([0.03, h * 0.8, 0.03], [0, h * 0.4, 0], '#3c3f44')
+
+      const shade = new THREE.Mesh(
+        new THREE.CylinderGeometry(w * 0.32, w * 0.5, h * 0.22, 24, 1, true),
+        new THREE.MeshStandardMaterial({
+          color,
+          emissive: '#ffd890',
+          emissiveIntensity: 0.35,
+          side: THREE.DoubleSide,
+        }),
+      )
+
+      shade.position.y = h * 0.88
+      shade.castShadow = true
+      group.add(shade)
+      break
+    }
+
+    case 'plant': {
+      const pot = new THREE.Mesh(
+        new THREE.CylinderGeometry(w * 0.32, w * 0.24, h * 0.32, 20),
+        new THREE.MeshStandardMaterial({ color: '#b5714d' }),
+      )
+
+      pot.position.y = h * 0.16
+      pot.castShadow = true
+      group.add(pot)
+
+      const leaves = new THREE.MeshStandardMaterial({ color })
+
+      for (const [x, y, z, r] of [
+        [0, 0.62, 0, 0.5],
+        [-0.12, 0.8, 0.05, 0.36],
+        [0.1, 0.86, -0.06, 0.34],
+      ]) {
+        const bush = new THREE.Mesh(
+          new THREE.SphereGeometry(w * r, 16, 12),
+          leaves,
+        )
+
+        bush.position.set(x * w, y * h, z * d)
+        bush.castShadow = true
+        group.add(bush)
+      }
+
+      break
+    }
+
+    case 'sink':
+      box([w, h * 0.94, d * 0.92], [0, h * 0.47, -d * 0.04])
+      box([w, 0.04, d], [0, h - 0.02, 0], '#e7e4df')
+      box([w * 0.4, 0.02, d * 0.55], [0, h + 0.001, 0], '#9aa3a8')
+      box([0.04, 0.25, 0.04], [0, h + 0.125, -d * 0.38], '#9aa3a8')
+      break
+
+    case 'stove':
+      box([w, h, d], [0, h / 2, 0])
+      box([w * 0.8, h * 0.45, 0.02], [0, h * 0.4, d / 2], '#2e3236')
+
+      for (const x of [-w * 0.22, w * 0.22]) {
+        for (const z of [-d * 0.22, d * 0.22]) {
+          box([0.16, 0.012, 0.16], [x, h + 0.006, z], '#2e3236')
+        }
+      }
+
+      break
+
+    case 'appliance':
+      box([w, h, d], [0, h / 2, 0])
+      box([w * 0.9, 0.06, 0.02], [0, h * 0.9, d / 2], '#8e979c')
+      break
+
+    case 'washer': {
+      box([w, h, d], [0, h / 2, 0])
+
+      const door = new THREE.Mesh(
+        new THREE.CylinderGeometry(w * 0.3, w * 0.3, 0.03, 28),
+        new THREE.MeshStandardMaterial({ color: '#7f9aa8' }),
+      )
+
+      door.rotation.x = Math.PI / 2
+      door.position.set(0, h * 0.45, d / 2 + 0.01)
+      group.add(door)
+      break
+    }
+
+    case 'toilet':
+      box([w * 0.55, h * 0.5, d * 0.55], [0, h * 0.25, d * 0.12], color, true)
+      box([w * 0.9, 0.06, d * 0.62], [0, h * 0.53, d * 0.15], color, true)
+      box([w, h * 0.45, d * 0.25], [0, h * 0.75, -d * 0.37], color, true)
+      break
+
+    case 'door':
+      // Frame
+      for (const x of [-w / 2 + 0.03, w / 2 - 0.03]) {
+        box([0.06, h, d], [x, h / 2, 0], '#f1ede6')
+      }
+
+      box([w, 0.06, d], [0, h - 0.03, 0], '#f1ede6')
+
+      // Door leaf and handle
+      box([w - 0.12, h - 0.06, d * 0.6], [0, (h - 0.06) / 2, 0])
+      box([0.12, 0.025, 0.05], [w / 2 - 0.16, h * 0.48, d * 0.55], '#8e8e8e')
+      break
+
+    case 'window': {
+      const frame = 0.06
+
+      for (const x of [-w / 2 + frame / 2, w / 2 - frame / 2]) {
+        box([frame, h, d], [x, h / 2, 0])
+      }
+
+      for (const y of [frame / 2, h - frame / 2]) {
+        box([w, frame, d], [0, y, 0])
+      }
+
+      // Middle bar and window sill
+      box([0.04, h, d * 0.6], [0, h / 2, 0])
+      box([w + 0.08, 0.04, d + 0.08], [0, 0.02, 0.04])
+
+      const glass = new THREE.Mesh(
+        new THREE.BoxGeometry(w - frame * 2, h - frame * 2, 0.01),
+        new THREE.MeshStandardMaterial({
+          color: '#8fc3e3',
+          emissive: '#7fbde6',
+          emissiveIntensity: 0.3,
+          transparent: true,
+          opacity: 0.7,
+          roughness: 0.05,
+        }),
+      )
+
+      glass.position.y = h / 2
+      group.add(glass)
+      break
+    }
+
+    case 'curtain': {
+      box([w + 0.1, 0.03, 0.03], [0, h - 0.015, 0], '#5d5a55')
+
+      const panel = w * 0.3
+      const folds = 4
+
+      for (const side of [-1, 1]) {
+        for (let fold = 0; fold < folds; fold += 1) {
+          box(
+            [panel / folds + 0.01, h - 0.05, 0.05],
+            [
+              side * (w / 2 - panel + (fold + 0.5) * (panel / folds)),
+              (h - 0.05) / 2,
+              fold % 2 ? -0.02 : 0.02,
+            ],
+          )
+        }
+      }
+
+      break
+    }
+
     default:
       box([w, h, d], [0, h / 2, 0])
   }
@@ -721,34 +987,63 @@ function RoomCanvas({
     floor.material.map = floorTexture
     floor.material.roughness = 0.85
 
-    const walls = [
-      addBox(
-        scene,
-        [length, wallHeight, 0.08],
-        [0, wallHeight / 2, -width / 2 - 0.04],
-        '#e5e9ee',
-      ),
-      addBox(
-        scene,
-        [0.08, wallHeight, width],
-        [-length / 2 - 0.04, wallHeight / 2, 0],
-        '#f4f2ee',
-      ),
-    ]
+    // Four walls with skirting boards. A wall between the camera and the
+    // room is hidden while the camera is outside it, like a dollhouse view.
+    const wallThickness = 0.08
 
-    addBox(
-      scene,
-      [length, 0.1, 0.025],
-      [0, 0.05, -width / 2 + 0.0125],
-      '#fffdfa',
-    )
+    const wallSetup = {
+      back: {
+        size: [length + wallThickness * 2, wallHeight, wallThickness],
+        position: [0, wallHeight / 2, -width / 2 - wallThickness / 2],
+        board: [[length, 0.1, 0.025], [0, 0.05, -width / 2 + 0.0125]],
+        outside: (position) => position.z < -width / 2,
+      },
+      front: {
+        size: [length + wallThickness * 2, wallHeight, wallThickness],
+        position: [0, wallHeight / 2, width / 2 + wallThickness / 2],
+        board: [[length, 0.1, 0.025], [0, 0.05, width / 2 - 0.0125]],
+        outside: (position) => position.z > width / 2,
+      },
+      left: {
+        size: [wallThickness, wallHeight, width],
+        position: [-length / 2 - wallThickness / 2, wallHeight / 2, 0],
+        board: [[0.025, 0.1, width], [-length / 2 + 0.0125, 0.05, 0]],
+        outside: (position) => position.x < -length / 2,
+      },
+      right: {
+        size: [wallThickness, wallHeight, width],
+        position: [length / 2 + wallThickness / 2, wallHeight / 2, 0],
+        board: [[0.025, 0.1, width], [length / 2 - 0.0125, 0.05, 0]],
+        outside: (position) => position.x > length / 2,
+      },
+    }
 
-    addBox(
-      scene,
-      [0.025, 0.1, width],
-      [-length / 2 + 0.0125, 0.05, 0],
-      '#fffdfa',
-    )
+    const wallParts = wallSides.map((side) => {
+      const setup = wallSetup[side]
+
+      return {
+        side,
+        outside: setup.outside,
+        wall: addBox(scene, setup.size, setup.position, '#e5e9ee'),
+        board: addBox(scene, ...setup.board, '#fffdfa'),
+      }
+    })
+
+    const walls = wallParts.map((part) => part.wall)
+
+    // Walls never cast shadows, so a wall that appears when the camera
+    // moves does not darken the room.
+    walls.forEach((wall) => {
+      wall.castShadow = false
+    })
+
+    function updateWallVisibility() {
+      for (const part of wallParts) {
+        const visible = !part.outside(camera.position)
+        part.wall.visible = visible
+        part.board.visible = visible
+      }
+    }
 
     scene.add(
       new THREE.HemisphereLight(
@@ -819,6 +1114,7 @@ function RoomCanvas({
         selection.setFromObject(model)
       }
 
+      updateWallVisibility()
       renderer.render(scene, camera)
     }
 
@@ -926,7 +1222,11 @@ function RoomCanvas({
       setRay(event)
 
       const [hit] = raycaster.intersectObjects(
-        [floor, ...walls, ...displayed.values()],
+        [
+          floor,
+          ...walls.filter((wall) => wall.visible),
+          ...displayed.values(),
+        ],
         true,
       )
 
@@ -940,9 +1240,9 @@ function RoomCanvas({
 
       const wall = model.userData.wall
 
-      const normal = wall === 'back'
+      const normal = wall === 'back' || wall === 'front'
         ? new THREE.Vector3(0, 0, 1)
-        : wall === 'left'
+        : wall === 'left' || wall === 'right'
           ? new THREE.Vector3(1, 0, 0)
           : new THREE.Vector3(0, 1, 0)
 
@@ -1290,7 +1590,7 @@ export default function RoomDesigner() {
       id: ++nextId.current,
       name,
       x: 0,
-      y: 1.4,
+      y: defaultBaseHeight[name] ?? 1.4,
       z: 0,
       angle: 0,
       wall,
@@ -1814,15 +2114,15 @@ export default function RoomDesigner() {
                                 })
                               }
                             >
-                              <option value="back">
-                                Back wall
-                              </option>
-                              <option value="left">
-                                Left wall
-                              </option>
+                              {wallSides.map((side) => (
+                                <option key={side} value={side}>
+                                  {wallLabels[side]}
+                                </option>
+                              ))}
                             </select>
                           </label>
 
+                          {!floorStandingWallItems.has(selected.name) && (
                           <label>
                             Base height ·{' '}
                             {selected.y.toFixed(2)} m
@@ -1843,6 +2143,7 @@ export default function RoomDesigner() {
                               }
                             />
                           </label>
+                          )}
                         </>
                       ) : (
                         <>

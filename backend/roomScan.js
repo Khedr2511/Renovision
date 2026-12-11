@@ -16,19 +16,22 @@ const MAX_PHOTO_BYTES = 4 * 1024 * 1024;
 // Keep these lists in step with floorCatalog, wallCatalog and models in
 // "front end/src/RoomDesigner.jsx".
 const floorCatalog = {
-  'Living room': ['Sofa', 'Armchair', 'Coffee table', 'TV stand', 'Bookshelf', 'Rug'],
-  Bedroom: ['Bed', 'Nightstand', 'Wardrobe', 'Dresser', 'Desk', 'Rug'],
-  Kitchen: ['Dining table', 'Dining chair', 'Kitchen island', 'Cabinet', 'Fridge'],
-  Bathroom: ['Vanity', 'Bathtub', 'Shower tray', 'Storage cabinet'],
-  Office: ['Desk', 'Office chair', 'Bookshelf', 'Filing cabinet', 'Rug'],
+  'Living room': ['Sofa', 'Armchair', 'Coffee table', 'Side table', 'TV stand', 'Sideboard', 'Bookshelf', 'Ottoman', 'Floor lamp', 'Plant', 'Rug'],
+  Bedroom: ['Bed', 'Single bed', 'Nightstand', 'Wardrobe', 'Dresser', 'Desk', 'Office chair', 'Armchair', 'Bench', 'Floor lamp', 'Plant', 'Rug'],
+  Kitchen: ['Dining table', 'Dining chair', 'Bar stool', 'Kitchen island', 'Cabinet', 'Kitchen sink', 'Stove', 'Dishwasher', 'Fridge', 'Plant'],
+  Bathroom: ['Vanity', 'Toilet', 'Bathtub', 'Shower tray', 'Storage cabinet', 'Washing machine', 'Laundry basket', 'Plant'],
+  Office: ['Desk', 'Office chair', 'Bookshelf', 'Filing cabinet', 'Armchair', 'Side table', 'Floor lamp', 'Plant', 'Rug'],
 };
 
+// Doors, windows and curtains can go on the walls of every room type.
+const openings = ['Door', 'Window', 'Large window', 'Curtains'];
+
 const wallCatalog = {
-  'Living room': ['Wall shelf', 'Wall TV', 'Picture frame', 'Wall clock', 'Wall light'],
-  Bedroom: ['Wall shelf', 'Mirror', 'Picture frame', 'Wall light', 'Coat rack'],
-  Kitchen: ['Wall cabinet', 'Wall shelf', 'Wall clock', 'Coat rack'],
-  Bathroom: ['Wall cabinet', 'Mirror', 'Towel rack', 'Wall shelf'],
-  Office: ['Wall shelf', 'Whiteboard', 'Picture frame', 'Wall clock', 'Wall light'],
+  'Living room': [...openings, 'Wall shelf', 'Wall TV', 'Picture frame', 'Wall clock', 'Wall light'],
+  Bedroom: [...openings, 'Wall shelf', 'Mirror', 'Picture frame', 'Wall light', 'Coat rack'],
+  Kitchen: [...openings, 'Wall cabinet', 'Wall shelf', 'Wall clock', 'Coat rack'],
+  Bathroom: [...openings, 'Wall cabinet', 'Mirror', 'Towel rack', 'Wall shelf'],
+  Office: [...openings, 'Wall shelf', 'Whiteboard', 'Picture frame', 'Wall clock', 'Wall light'],
 };
 
 const roomTypes = Object.keys(floorCatalog);
@@ -47,10 +50,10 @@ Reconstruct the room as a simple rectangular 3D model.
 
 Coordinate system (metres):
 - The room is a rectangle centred on (0, 0). "length" runs along x, "width" runs along z.
-- The "back" wall is at z = -width/2. The "left" wall is at x = -length/2.
-- Choose the back wall to be the wall most visible in the first photo.
+- There are four walls: "back" at z = -width/2, "front" at z = +width/2, "left" at x = -length/2, "right" at x = +length/2.
+- Choose the back wall to be the wall most visible in the first photo. Looking at the back wall, "left" is on your left and "right" on your right; "front" is behind you.
 - x and z of a floor item are the position of its centre. angle is its rotation in degrees (0, 90, 180 or 270); at 0 the item faces +z (away from the back wall).
-- Wall items hang on the "back" or "left" wall. For them, x (back wall) or z (left wall) is the position along the wall, and y is the height of the bottom edge above the floor.
+- Wall items hang on one of the four walls. For them, x (back and front walls) or z (left and right walls) is the position along the wall, and y is the height of the bottom edge above the floor.
 - Ceiling height is about ${WALL_HEIGHT} m.
 
 Allowed room types and items:
@@ -60,18 +63,92 @@ Rules:
 - roomType must be one of: ${roomTypes.join(', ')}.${roomHint ? `\n- The owner says this is a ${roomHint}.` : ''}
 - Only use item names from the lists for the chosen roomType. Map what you see to the closest item (a bed-side table is a "Nightstand"). Skip things that fit no item.
 - Estimate length and width from the size of standard objects (doors are about 0.9 m wide and 2.0 m tall, beds, worktops at 0.9 m, tiles).${knownLength ? `\n- The owner measured the longer floor side as ${knownLength} m. Use it for the longer of length and width.` : ''}
+- Always look for doors and windows. A "Door" has y = 0. A "Window" (up to about 1.3 m wide) usually has its sill at y = 0.8 to 1.0; use "Large window" for wider windows or glass doors to a balcony (y about 0.1 to 0.7). Add "Curtains" over a window when you see them.
 - wallColor is the main wall colour as a #rrggbb hex. floorMaterial is a short phrase such as "light oak laminate".
 - confidence is "low", "medium" or "high".
 - notes: 1 to 3 short sentences on what you saw and what you were unsure about.
 
 Reply with JSON only, no markdown, in exactly this shape:
-{"roomType":"Bedroom","length":4.2,"width":3.5,"wallColor":"#e8e2d6","floorMaterial":"light oak laminate","confidence":"medium","notes":"...","items":[{"name":"Bed","wall":null,"x":0.3,"y":0,"z":-0.7,"angle":0},{"name":"Mirror","wall":"left","x":0,"y":1.0,"z":0.5,"angle":0}]}`;
+{"roomType":"Bedroom","length":4.2,"width":3.5,"wallColor":"#e8e2d6","floorMaterial":"light oak laminate","confidence":"medium","notes":"...","items":[{"name":"Bed","wall":null,"x":0.3,"y":0,"z":-0.7,"angle":0},{"name":"Window","wall":"back","x":-1.0,"y":0.9,"z":0,"angle":0},{"name":"Door","wall":"left","x":0,"y":0,"z":1.1,"angle":0}]}`;
 }
 
 // ---------------------------------------------------------------------------
 // AI providers. Pick one with AI_PROVIDER in backend/.env:
+//   gemini - Google Gemini vision, free tier (needs GEMINI_API_KEY)
 //   claude - Claude vision (needs ANTHROPIC_API_KEY)
 //   demo   - fixed sample room, no key needed (for offline demos)
+
+async function askGemini(prompt, photos) {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) throw configError('Add GEMINI_API_KEY to backend/.env.');
+
+  const model = process.env.GEMINI_MODEL || 'gemini-flash-latest';
+
+  let response;
+  try {
+    response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': key,
+        },
+        body: JSON.stringify({
+          contents: [{
+            role: 'user',
+            parts: [
+              ...photos.map((photo) => ({
+                inline_data: { mime_type: photo.mimeType, data: photo.data },
+              })),
+              { text: prompt },
+            ],
+          }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+          },
+        }),
+        signal: AbortSignal.timeout(120_000),
+      }
+    );
+  } catch (error) {
+    throw providerError(`Could not reach Gemini: ${error.message}`);
+  }
+
+  const body = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    const detail = `Gemini returned ${response.status}: ${body.error?.message || 'unknown error'}`;
+
+    if (response.status === 400 && /api key/i.test(detail)) {
+      throw configError(detail);
+    }
+    if (response.status === 401 || response.status === 403) {
+      throw configError(detail);
+    }
+    if (response.status === 404) {
+      throw configError(`${detail} (check GEMINI_MODEL)`);
+    }
+    if (response.status === 429) {
+      throw providerError(detail, 'The free AI limit was reached. Please wait a minute and try again.');
+    }
+    throw providerError(detail);
+  }
+
+  const candidate = body.candidates?.[0];
+  const text = candidate?.content?.parts
+    ?.map((part) => part.text || '')
+    .join('') || '';
+
+  if (!text) {
+    throw providerError(
+      `Gemini returned no text (finishReason: ${candidate?.finishReason || body.promptFeedback?.blockReason || 'unknown'}).`,
+      'These photos could not be analysed. Try different photos of the room.'
+    );
+  }
+
+  return text;
+}
 
 let anthropicClient = null;
 
@@ -141,20 +218,24 @@ async function askDemo(prompt, photos) {
     wallColor: '#e6ded3',
     floorMaterial: 'light oak laminate',
     confidence: 'low',
-    notes: `Demo mode: this room was not read from your ${photos.length} photo(s). Set AI_PROVIDER=claude for a real scan.`,
+    notes: `Demo mode: this room was not read from your ${photos.length} photo(s). Set AI_PROVIDER=gemini or claude for a real scan.`,
     items: [
       { name: 'Bed', wall: null, x: 0.4, y: 0, z: -0.75, angle: 0 },
       { name: 'Nightstand', wall: null, x: 1.45, y: 0, z: -1.55, angle: 0 },
       { name: 'Wardrobe', wall: null, x: -1.75, y: 0, z: 0.6, angle: 90 },
-      { name: 'Desk', wall: null, x: 1.4, y: 0, z: 1.4, angle: 180 },
+      { name: 'Desk', wall: null, x: 0.5, y: 0, z: 1.45, angle: 180 },
+      { name: 'Large window', wall: 'front', x: -0.6, y: 0.6, z: 0, angle: 0 },
       { name: 'Rug', wall: null, x: 0.3, y: 0, z: 0.8, angle: 0 },
       { name: 'Picture frame', wall: 'back', x: 0.4, y: 1.35, z: 0, angle: 0 },
-      { name: 'Mirror', wall: 'left', x: 0, y: 1.0, z: -0.9, angle: 0 },
+      { name: 'Window', wall: 'back', x: -1.0, y: 0.9, z: 0, angle: 0 },
+      { name: 'Curtains', wall: 'back', x: -1.0, y: 0.25, z: 0, angle: 0 },
+      { name: 'Door', wall: 'right', x: 0, y: 0, z: 0.9, angle: 0 },
     ],
   });
 }
 
 const providers = {
+  gemini: askGemini,
   claude: askClaude,
   demo: askDemo,
 };
@@ -237,7 +318,7 @@ function sanitizeScan(raw, { roomHint, knownLength }) {
   for (const item of rawItems) {
     if (!item || typeof item !== 'object') continue;
 
-    const wall = item.wall === 'back' || item.wall === 'left' ? item.wall : null;
+    const wall = ['back', 'left', 'front', 'right'].includes(item.wall) ? item.wall : null;
     const allowed = wall ? wallCatalog[roomType] : floorCatalog[roomType];
     const name = allowed.find(
       (entry) => entry.toLowerCase() === String(item.name || '').toLowerCase()
@@ -338,7 +419,7 @@ scanRouter.post(
       ? knownLengthValue
       : null;
 
-    const providerName = (process.env.AI_PROVIDER || 'claude').toLowerCase();
+    const providerName = (process.env.AI_PROVIDER || 'gemini').toLowerCase();
     const ask = providers[providerName];
 
     if (!ask) {
