@@ -9,6 +9,7 @@ const {
   sessionMiddleware,
   allowedOrigins,
 } = require("./auth");
+const { scanRouter } = require("./roomScan");
 
 const app = express();
 const PORT = 5000;
@@ -24,8 +25,12 @@ app.use(cors({
   credentials: true,
 }));
 
-app.use(express.json());
 app.use(sessionMiddleware);
+
+// Photo scanning parses its own, larger JSON bodies (room photos).
+app.use("/api/room-scan", scanRouter);
+
+app.use(express.json());
 
 // Account and administrator routes.
 app.use("/api/auth", authRouter);
