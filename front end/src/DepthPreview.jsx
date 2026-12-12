@@ -3,68 +3,16 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 
 import { buildDepthMesh, cameraFov } from './depthMesh.js'
+import {
+  loadDepthEstimator,
+  onModelProgress,
+  photoToCanvas,
+} from './localModels.js'
 
-// Turns one room photo into a 3D relief you can orbit around.
-// Depth Anything V2 estimates how far away every pixel is. It runs in the
-// browser (WebGPU when available, otherwise WebAssembly), so the photo never
-// leaves the user's device. The model (about 25 MB) is downloaded once from
-// Hugging Face and then cached by the browser.
+// Turns one room photo into a 3D relief you can orbit around, using the
+// Depth Anything V2 model running in the browser (see localModels.js).
 
-const depthModel = 'onnx-community/depth-anything-v2-small'
 const inputSide = 518
-
-let estimatorPromise = null
-
-async function loadEstimator(onProgress) {
-  if (!estimatorPromise) {
-    estimatorPromise = (async () => {
-      const { pipeline } = await import('@huggingface/transformers')
-
-      const options = {
-        progress_callback: (event) => {
-          if (event.status === 'progress' && event.total) {
-            onProgress(Math.round((event.loaded / event.total) * 100))
-          }
-        },
-      }
-
-      if (navigator.gpu) {
-        try {
-          return await pipeline('depth-estimation', depthModel, {
-            ...options,
-            device: 'webgpu',
-          })
-        } catch {
-          // Fall back to WebAssembly below.
-        }
-      }
-
-      return pipeline('depth-estimation', depthModel, options)
-    })()
-
-    estimatorPromise.catch(() => {
-      estimatorPromise = null
-    })
-  }
-
-  return estimatorPromise
-}
-
-async function photoToCanvas(file, maxSide) {
-  const bitmap = await createImageBitmap(file, {
-    imageOrientation: 'from-image',
-  })
-
-  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height))
-  const canvas = document.createElement('canvas')
-
-  canvas.width = Math.round(bitmap.width * scale)
-  canvas.height = Math.round(bitmap.height * scale)
-  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-  bitmap.close()
-
-  return canvas
-}
 
 export default function DepthPreview({ file, onClose }) {
   const containerRef = useRef(null)
@@ -78,18 +26,21 @@ export default function DepthPreview({ file, onClose }) {
 
     async function run() {
       try {
-        const estimator = await loadEstimator((value) => {
+        const stopProgress = onModelProgress((value) => {
           if (!cancelled) setProgress(value)
         })
 
+        const estimator = await loadDepthEstimator()
+
         if (cancelled) return
 
-        setProgress(null)
-        setStatus('Estimating depth from your photo…')
+        setStatus('Estimating depth from your photo (the first time also downloads the model)…')
 
         const photo = await photoToCanvas(file, 1600)
         const small = await photoToCanvas(file, inputSide)
-        const { depth } = await estimator(small.toDataURL('image/jpeg', 0.9))
+        const { depth } = await estimator(
+          small.toDataURL('image/jpeg', 0.9),
+        ).finally(stopProgress)
 
         if (cancelled) return
 
@@ -99,7 +50,7 @@ export default function DepthPreview({ file, onClose }) {
         console.error(depthError)
         if (!cancelled) {
           setError(
-            'The 3D photo view could not be created. Check your internet connection the first time (the model must download), then try again.',
+            `The 3D photo view could not be created: ${depthError.message}`,
           )
         }
       }

@@ -1,11 +1,16 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 
 import './RoomScan.css'
+import ScanReview from './ScanReview.jsx'
 
 const DepthPreview = lazy(() => import('./DepthPreview.jsx'))
 
 const apiUrl =
   import.meta.env.VITE_API_URL || 'http://localhost:5000'
+
+// The Python AI service in the ai-service folder (open-source models).
+const aiServiceUrl =
+  import.meta.env.VITE_AI_SERVICE_URL || 'http://127.0.0.1:8000'
 
 const maxPhotos = 4
 const maxPhotoSide = 1568
@@ -36,6 +41,7 @@ async function resizePhoto(file) {
 
 export default function RoomScan({
   roomTypes,
+  catalogs,
   onUseScan,
   onCancel,
 }) {
@@ -43,6 +49,8 @@ export default function RoomScan({
   const [roomHint, setRoomHint] = useState('')
   const [knownLength, setKnownLength] = useState('')
   const [status, setStatus] = useState('idle')
+  const [engine, setEngine] = useState('service')
+  const [progressText, setProgressText] = useState('')
   const [error, setError] = useState('')
   const [scan, setScan] = useState(null)
   const [depthPhoto, setDepthPhoto] = useState(null)
@@ -103,6 +111,92 @@ export default function RoomScan({
     setScan(null)
 
     try {
+      if (engine === 'service') {
+        setProgressText(
+          'The AI service is finding furniture and measuring depth. The first scan also downloads the models, which can take a few minutes.',
+        )
+
+        // Check the service is running before sending the photos.
+        let health
+        try {
+          health = await fetch(`${aiServiceUrl}/health`).then((res) => res.json())
+        } catch {
+          throw new Error(
+            `Could not reach the Renovision AI service at ${aiServiceUrl}. Start it in a terminal with: cd ai-service && bash run.sh`,
+          )
+        }
+
+        if (health.loadError) {
+          throw new Error(
+            `The AI service could not load its models: ${health.loadError}. See its terminal for details.`,
+          )
+        }
+
+        if (!health.modelsLoaded) {
+          setProgressText(
+            'The AI service is still downloading or loading its models (first time only, about 1.3 GB). The scan starts as soon as they are ready; you can watch progress in its terminal.',
+          )
+        }
+
+        const form = new FormData()
+        photos.forEach((photo) => form.append('photos', photo.file))
+        form.append('catalogs', JSON.stringify(catalogs))
+        form.append('roomType', roomHint)
+        form.append('knownLength', knownLength)
+
+        let response
+        try {
+          response = await fetch(`${aiServiceUrl}/scan`, {
+            method: 'POST',
+            body: form,
+          })
+        } catch {
+          throw new Error(
+            'The AI service stopped answering during the scan. Check its terminal window for an error message.',
+          )
+        }
+
+        const data = await response.json().catch(() => ({}))
+
+        if (!response.ok) {
+          throw new Error(
+            typeof data.detail === 'string'
+              ? data.detail
+              : `The AI service failed (error ${response.status}). Check its terminal for details.`,
+          )
+        }
+
+        setScan(data.scan)
+        setStatus('done')
+        return
+      }
+
+      if (engine === 'local') {
+        // Open-source models running in the browser (see localScan.js).
+        const { scanRoomLocally } = await import('./localScan.js')
+
+        const result = await scanRoomLocally(
+          photos.map((photo) => photo.file),
+          {
+            catalogs,
+            roomHint: roomHint || null,
+            knownLength: knownLength ? Number(knownLength) : null,
+            onStatus: (text, percent) =>
+              setProgressText(
+                percent == null ? text : `${text} ${percent}%`,
+              ),
+          },
+        )
+
+        setScan(result)
+        setStatus('done')
+        return
+      }
+
+      setProgressText(
+        'The AI is measuring the room and finding furniture. This usually takes 10 to 40 seconds.',
+      )
+
       const encoded = await Promise.all(
         photos.map((photo) => resizePhoto(photo.file)),
       )
@@ -133,10 +227,15 @@ export default function RoomScan({
       setScan(data.scan)
       setStatus('done')
     } catch (scanError) {
+      console.error(scanError)
       setError(
-        scanError instanceof TypeError
-          ? 'Could not reach the Renovision server. Is the backend running?'
-          : scanError.message,
+        engine === 'service'
+          ? scanError.message
+          : engine === 'local'
+          ? `The on-device scan failed: ${scanError.message}`
+          : scanError instanceof TypeError
+            ? 'Could not reach the Renovision server. Is the backend running?'
+            : scanError.message,
       )
       setStatus('idle')
     }
@@ -220,6 +319,25 @@ export default function RoomScan({
 
       <div className="room-scan-options">
         <label>
+          AI engine
+          <select
+            value={engine}
+            onChange={(event) => setEngine(event.target.value)}
+            disabled={scanning}
+          >
+            <option value="service">
+              Renovision AI service (open-source, most accurate)
+            </option>
+            <option value="local">
+              In-browser models (quick, less accurate)
+            </option>
+            <option value="cloud">
+              Cloud AI on the server
+            </option>
+          </select>
+        </label>
+
+        <label>
           Room type (optional)
           <select
             value={roomHint}
@@ -261,8 +379,15 @@ export default function RoomScan({
 
       {scanning && (
         <p className="designer-muted" role="status">
-          The AI is measuring the room and finding furniture.
-          This usually takes 10 to 40 seconds.
+          {progressText}
+        </p>
+      )}
+
+      {engine !== 'cloud' && !scanning && !scan && (
+        <p className="designer-muted">
+          Tip: for the first photo, stand against one wall and
+          aim straight at the opposite wall. The room layout is
+          measured from that photo.
         </p>
       )}
 
@@ -273,54 +398,14 @@ export default function RoomScan({
       )}
 
       {scan && (
-        <div className="room-scan-result" role="status">
-          <div className="room-scan-summary">
-            <h3>
-              {scan.roomType} · {scan.room.length} ×{' '}
-              {scan.room.width} m
-            </h3>
-
-            <p>
-              <span
-                className="room-scan-swatch"
-                style={{ background: scan.wallColor }}
-                aria-hidden="true"
-              />
-              Walls {scan.wallColor}
-              {scan.floorMaterial && ` · Floor: ${scan.floorMaterial}`}
-              {' · '}
-              {scan.confidence} confidence
-            </p>
-
-            {scan.notes && (
-              <p className="designer-muted">{scan.notes}</p>
-            )}
-
-            <p>
-              <strong>Found {scan.items.length} items:</strong>{' '}
-              {scan.items.length > 0
-                ? scan.items.map((item) => item.name).join(', ')
-                : 'none that match our furniture library'}
-            </p>
-          </div>
-
-          <div className="room-scan-actions">
-            <button
-              type="button"
-              className="designer-primary"
-              onClick={() => onUseScan(scan)}
-            >
-              Open in 3D designer
-            </button>
-
-            <button
-              type="button"
-              onClick={startScan}
-            >
-              Scan again
-            </button>
-          </div>
-        </div>
+        <ScanReview
+          key={JSON.stringify(scan.room) + scan.items.length}
+          scan={scan}
+          photos={photos}
+          catalogs={catalogs}
+          onConfirm={onUseScan}
+          onRescan={startScan}
+        />
       )}
 
       {depthPhoto && (
