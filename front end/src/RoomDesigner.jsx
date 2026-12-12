@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
@@ -6,6 +6,12 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import './RoomDesigner.css'
 import RoomScan from './RoomScan.jsx'
+import SuggestionsPanel from './suggestions/SuggestionsPanel.jsx'
+import {
+  analyzeRoom,
+  applyAction,
+  planMakeover,
+} from './suggestions/suggestionEngine.js'
 
 const wallHeight = 2.7
 const designStorageKey = 'renovision-room-design-v1'
@@ -271,6 +277,15 @@ function fitPlacement(item, room) {
   }
 }
 
+// Everything the suggestion engine needs to know about the designer.
+const suggestionContext = {
+  models,
+  floorCatalog,
+  wallCatalog,
+  wallHeight,
+  fit: fitPlacement,
+}
+
 function readSavedDesign() {
   try {
     const raw = localStorage.getItem(designStorageKey)
@@ -353,6 +368,10 @@ function readSavedDesign() {
       wallColor: /^#[0-9a-f]{6}$/i.test(saved.wallColor)
         ? saved.wallColor
         : '#e5e9ee',
+      insights:
+        saved.insights && typeof saved.insights === 'object'
+          ? saved.insights
+          : {},
     }
   } catch {
     return null
@@ -1522,6 +1541,16 @@ export default function RoomDesigner() {
   const [resetView, setResetView] = useState(0)
   const [showScanner, setShowScanner] = useState(false)
 
+  // Suggestions: undo history (snapshots before each applied suggestion)
+  // and the makeover plan currently being previewed.
+  const [history, setHistory] = useState([])
+  const [plan, setPlan] = useState(null)
+
+  // Design preferences and AI model results (style, photo, ideas).
+  const [insights, setInsights] = useState(
+    savedDesign?.insights ?? {},
+  )
+
   const [wallColor, setWallColor] = useState(
     savedDesign?.wallColor ?? '#e5e9ee',
   )
@@ -1535,6 +1564,18 @@ export default function RoomDesigner() {
 
   const selected = pieces.find(
     (item) => item.id === selectedId,
+  )
+
+  const analysis = useMemo(
+    () =>
+      room
+        ? analyzeRoom(
+            { type, room, pieces, wallColor, nextId: 0 },
+            suggestionContext,
+            insights,
+          )
+        : null,
+    [type, room, pieces, wallColor, insights],
   )
 
   const catalog = catalogTab === 'floor'
@@ -1700,6 +1741,8 @@ export default function RoomDesigner() {
     }
 
     nextId.current = scanned.length
+    setHistory([])
+    setPlan(null)
 
     setType(scan.roomType)
     setRoom(nextRoom)
@@ -1719,6 +1762,9 @@ export default function RoomDesigner() {
   }
 
   function resetRoom() {
+    setInsights({})
+    setHistory([])
+    setPlan(null)
     setShowScanner(false)
     setType('')
     setRoom(null)
@@ -1728,6 +1774,86 @@ export default function RoomDesigner() {
     setSearch('')
     setCatalogTab('floor')
     setView('perspective')
+  }
+
+  function currentDesign() {
+    return { type, room, pieces, wallColor, nextId: nextId.current }
+  }
+
+  function rememberForUndo() {
+    setHistory((current) => [
+      ...current.slice(-19),
+      { pieces, wallColor },
+    ])
+  }
+
+  function loadDesign(design) {
+    nextId.current = design.nextId
+    setPieces(design.pieces)
+    setWallColor(design.wallColor)
+  }
+
+  function applySuggestion(suggestion) {
+    const result = applyAction(
+      currentDesign(),
+      suggestion.action,
+      suggestionContext,
+    )
+
+    if (!result) {
+      setMessage(
+        'That suggestion no longer fits the room. Try another one.',
+      )
+      return
+    }
+
+    rememberForUndo()
+    loadDesign(result)
+    setPlan(null)
+
+    if (suggestion.action.kind === 'add' || suggestion.action.kind === 'replace') {
+      setSelectedId(result.nextId)
+    } else if (suggestion.action.kind === 'move') {
+      setSelectedId(suggestion.action.id)
+    }
+
+    setMessage(`Applied suggestion: ${suggestion.title}.`)
+  }
+
+  function previewMakeover() {
+    const result = planMakeover(
+      currentDesign(),
+      suggestionContext,
+      insights,
+    )
+
+    if (result.steps.length === 0) {
+      setMessage('We could not find any changes to apply automatically.')
+      return
+    }
+
+    rememberForUndo()
+    loadDesign(result.state)
+    setSelectedId(null)
+    setPlan(result)
+    setMessage('')
+  }
+
+  function undoSuggestion() {
+    const last = history[history.length - 1]
+    if (!last) return
+
+    setPieces(last.pieces)
+    setWallColor(last.wallColor)
+    setHistory((current) => current.slice(0, -1))
+    setSelectedId(null)
+    setPlan(null)
+    setMessage('Change undone.')
+  }
+
+  function paintWalls(color) {
+    rememberForUndo()
+    setWallColor(color)
   }
 
   function saveDesign() {
@@ -1742,6 +1868,7 @@ export default function RoomDesigner() {
           room,
           pieces,
           wallColor,
+          insights,
         }),
       )
 
@@ -1795,6 +1922,7 @@ export default function RoomDesigner() {
       {!type && showScanner ? (
         <RoomScan
           roomTypes={Object.keys(floorCatalog)}
+          catalogs={{ floorCatalog, wallCatalog, models }}
           onUseScan={applyScan}
           onCancel={() => setShowScanner(false)}
         />
@@ -2240,6 +2368,26 @@ export default function RoomDesigner() {
                 </section>
               </aside>
             </div>
+          )}
+
+          {room && analysis && (
+            <SuggestionsPanel
+              analysis={analysis}
+              plan={plan}
+              insights={insights}
+              onInsightsChange={setInsights}
+              canUndo={history.length > 0}
+              wallColor={wallColor}
+              onApply={applySuggestion}
+              onPreview={previewMakeover}
+              onKeepPlan={() => {
+                setPlan(null)
+                setMessage('Makeover kept. Save the design to keep it for later.')
+              }}
+              onUndo={undoSuggestion}
+              onShow={setSelectedId}
+              onPaint={paintWalls}
+            />
           )}
 
           {room && (
