@@ -11,7 +11,6 @@ const {
   requireUser,
 } = require("./auth");
 const { scanRouter } = require("./roomScan");
-const { designRouter } = require("./designs");
 const { generateAiPlan } = require("./renovationAI");
 const { generateConcept } = require("./renovationImages");
 const { rateLimit } = require("express-rate-limit");
@@ -35,9 +34,9 @@ app.use(sessionMiddleware);
 
 // Photo scanning parses its own, larger JSON bodies (room photos).
 app.use("/api/room-scan", scanRouter);
-app.use("/api/design", designRouter);
 
 app.use(express.json());
+app.use("/api/budget", require("./budgetRouter"));
 
 // Account and administrator routes.
 app.use("/api/auth", authRouter);

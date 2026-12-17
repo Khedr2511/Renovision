@@ -331,3 +331,40 @@ body {
     border-left: 0;
   }
 }
+.named-profile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  max-width: min(220px, 48vw);
+  padding: 0 14px;
+  gap: 8px;
+  border-radius: 24px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.named-profile span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.named-profile svg {
+  flex-shrink: 0;
+}
+
+@media (max-width: 1150px) {
+  .header-inner {
+    grid-template-columns: 1fr auto;
+  }
+
+  .header-actions {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .main-nav {
+    grid-column: 1 / -1;
+  }
+}

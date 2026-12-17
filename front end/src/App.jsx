@@ -64,6 +64,29 @@ const steps = [
 ]
 
 function App() {
+  const [accountUser, setAccountUser] = useState(null)
+  const [authVersion, setAuthVersion] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const api = (import.meta.env.VITE_API_URL || 'http://localhost:5000').replace(/\/$/, '')
+
+    fetch(`${api}/api/auth/me`, {
+      credentials: 'include',
+      signal: controller.signal,
+    })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => {
+        if (!controller.signal.aborted) {
+          setAccountUser(data?.user || null)
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setAccountUser(null)
+      })
+
+    return () => controller.abort()
+  }, [authVersion])
   const [page, setPage] = useState(
     () => window.location.hash,
   )
@@ -109,21 +132,6 @@ function App() {
     'Estimate cost': openBudget,
   }
 
-  if (page === '#/admin') {
-    return <AdminPage />
-  }
-
-  if (page === '#/account') {
-    return <AuthPage />
-  }
-
-  if (page === '#/design') {
-    return <RoomDesigner />
-  }
-
-  if (page === '#/budget') {
-    return <BudgetPlanner />
-  }
 
   return (
     <>
@@ -141,7 +149,7 @@ function App() {
             className="main-nav"
             aria-label="Main navigation"
           >
-            <a href="#/" aria-current={page !== '#/renovate' ? 'page' : undefined}>
+            <a href="#/" aria-current={(page === '' || page === '#/') ? 'page' : undefined}>
               Home
             </a>
 
@@ -182,12 +190,13 @@ function App() {
             </button>
 
             <button
-              className="header-icon profile-icon"
+              className={`header-icon profile-icon ${accountUser ? 'named-profile' : ''}`}
               type="button"
               aria-label="Your account"
-              title="Your account"
+              title={accountUser?.name || 'Your account'}
               onClick={openAccount}
             >
+              {accountUser && <span>{accountUser.name}</span>}
               <UserRound
                 size={21}
                 aria-hidden="true"
@@ -197,7 +206,11 @@ function App() {
         </div>
       </header>
 
-      {page === '#/renovate' ? <RenovationPlanner /> : (
+      {page === '#/admin' ? <AdminPage /> :
+       page === '#/account' ? <AuthPage onAuthChange={() => setAuthVersion(v => v + 1)} /> :
+       page === '#/design' ? <RoomDesigner /> :
+       page === '#/budget' ? <BudgetPlanner /> :
+       page === '#/renovate' ? <RenovationPlanner /> : (
         <main>
           <section className="hero">
             <div className="hero-inner">

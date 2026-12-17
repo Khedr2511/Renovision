@@ -25,7 +25,7 @@ async function authRequest(path, options = {}) {
   return data
 }
 
-export default function AuthPage() {
+export default function AuthPage({ onAuthChange }) {
   const [mode, setMode] = useState('login')
   const [user, setUser] = useState(null)
   const [checking, setChecking] = useState(true)
@@ -111,6 +111,7 @@ export default function AuthPage() {
         )
       } else {
         setUser(data.user)
+        onAuthChange?.()
       }
     } catch (failure) {
       setError(
@@ -138,6 +139,7 @@ export default function AuthPage() {
       })
 
       setUser(null)
+      onAuthChange?.()
       setMode('login')
       setPassword('')
       setConfirmation('')
