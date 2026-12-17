@@ -16,22 +16,22 @@ const MAX_PHOTO_BYTES = 4 * 1024 * 1024;
 // Keep these lists in step with floorCatalog, wallCatalog and models in
 // "front end/src/RoomDesigner.jsx".
 const floorCatalog = {
-  'Living room': ['Sofa', 'Armchair', 'Coffee table', 'Side table', 'TV stand', 'Sideboard', 'Bookshelf', 'Ottoman', 'Floor lamp', 'Plant', 'Rug'],
-  Bedroom: ['Bed', 'Single bed', 'Nightstand', 'Wardrobe', 'Dresser', 'Desk', 'Office chair', 'Armchair', 'Bench', 'Floor lamp', 'Plant', 'Rug'],
-  Kitchen: ['Dining table', 'Dining chair', 'Bar stool', 'Kitchen island', 'Cabinet', 'Kitchen sink', 'Stove', 'Dishwasher', 'Fridge', 'Plant'],
-  Bathroom: ['Vanity', 'Toilet', 'Bathtub', 'Shower tray', 'Storage cabinet', 'Washing machine', 'Laundry basket', 'Plant'],
-  Office: ['Desk', 'Office chair', 'Bookshelf', 'Filing cabinet', 'Armchair', 'Side table', 'Floor lamp', 'Plant', 'Rug'],
+  'Living room': ['Sofa', 'Armchair', 'Coffee table', 'Side table', 'TV stand', 'Sideboard', 'Bookshelf', 'Ottoman', 'Floor lamp', 'Plant', 'Rug', 'Ceiling light', 'Chandelier'],
+  Bedroom: ['Bed', 'Single bed', 'Nightstand', 'Wardrobe', 'Dresser', 'Desk', 'Office chair', 'Armchair', 'Bench', 'Floor lamp', 'Plant', 'Rug', 'Ceiling light', 'Chandelier'],
+  Kitchen: ['Dining table', 'Dining chair', 'Bar stool', 'Kitchen island', 'Cabinet', 'Kitchen sink', 'Stove', 'Dishwasher', 'Fridge', 'Plant', 'Ceiling light', 'Chandelier'],
+  Bathroom: ['Vanity', 'Toilet', 'Bathtub', 'Shower tray', 'Storage cabinet', 'Washing machine', 'Laundry basket', 'Plant', 'Ceiling light', 'Chandelier'],
+  Office: ['Desk', 'Office chair', 'Bookshelf', 'Filing cabinet', 'Armchair', 'Side table', 'Floor lamp', 'Plant', 'Rug', 'Ceiling light', 'Chandelier'],
 };
 
 // Doors, windows and curtains can go on the walls of every room type.
 const openings = ['Door', 'Window', 'Large window', 'Curtains'];
 
 const wallCatalog = {
-  'Living room': [...openings, 'Wall shelf', 'Wall TV', 'Picture frame', 'Wall clock', 'Wall light'],
-  Bedroom: [...openings, 'Wall shelf', 'Mirror', 'Picture frame', 'Wall light', 'Coat rack'],
-  Kitchen: [...openings, 'Wall cabinet', 'Wall shelf', 'Wall clock', 'Coat rack'],
+  'Living room': [...openings, 'Wall shelf', 'Wall TV', 'Picture frame', 'Wall clock', 'Wall light', 'Air conditioner'],
+  Bedroom: [...openings, 'Wall shelf', 'Mirror', 'Picture frame', 'Wall light', 'Coat rack', 'Air conditioner'],
+  Kitchen: [...openings, 'Wall cabinet', 'Wall shelf', 'Wall clock', 'Coat rack', 'Air conditioner'],
   Bathroom: [...openings, 'Wall cabinet', 'Mirror', 'Towel rack', 'Wall shelf'],
-  Office: [...openings, 'Wall shelf', 'Whiteboard', 'Picture frame', 'Wall clock', 'Wall light'],
+  Office: [...openings, 'Wall shelf', 'Whiteboard', 'Picture frame', 'Wall clock', 'Wall light', 'Air conditioner'],
 };
 
 const roomTypes = Object.keys(floorCatalog);
@@ -63,6 +63,8 @@ Rules:
 - roomType must be one of: ${roomTypes.join(', ')}.${roomHint ? `\n- The owner says this is a ${roomHint}.` : ''}
 - Only use item names from the lists for the chosen roomType. Map what you see to the closest item (a bed-side table is a "Nightstand"). Skip things that fit no item.
 - Estimate length and width from the size of standard objects (doors are about 0.9 m wide and 2.0 m tall, beds, worktops at 0.9 m, tiles).${knownLength ? `\n- The owner measured the longer floor side as ${knownLength} m. Use it for the longer of length and width.` : ''}
+- "Ceiling light" and "Chandelier" hang from the ceiling; give them as floor items at the x and z under the light.
+- An "Air conditioner" is a wall item, usually with y = 2.0 to 2.2.
 - Always look for doors and windows. A "Door" has y = 0. A "Window" (up to about 1.3 m wide) usually has its sill at y = 0.8 to 1.0; use "Large window" for wider windows or glass doors to a balcony (y about 0.1 to 0.7). Add "Curtains" over a window when you see them.
 - wallColor is the main wall colour as a #rrggbb hex. floorMaterial is a short phrase such as "light oak laminate".
 - confidence is "low", "medium" or "high".
@@ -74,81 +76,8 @@ Reply with JSON only, no markdown, in exactly this shape:
 
 // ---------------------------------------------------------------------------
 // AI providers. Pick one with AI_PROVIDER in backend/.env:
-//   gemini - Google Gemini vision, free tier (needs GEMINI_API_KEY)
 //   claude - Claude vision (needs ANTHROPIC_API_KEY)
 //   demo   - fixed sample room, no key needed (for offline demos)
-
-async function askGemini(prompt, photos) {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) throw configError('Add GEMINI_API_KEY to backend/.env.');
-
-  const model = process.env.GEMINI_MODEL || 'gemini-flash-latest';
-
-  let response;
-  try {
-    response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': key,
-        },
-        body: JSON.stringify({
-          contents: [{
-            role: 'user',
-            parts: [
-              ...photos.map((photo) => ({
-                inline_data: { mime_type: photo.mimeType, data: photo.data },
-              })),
-              { text: prompt },
-            ],
-          }],
-          generationConfig: {
-            responseMimeType: 'application/json',
-          },
-        }),
-        signal: AbortSignal.timeout(120_000),
-      }
-    );
-  } catch (error) {
-    throw providerError(`Could not reach Gemini: ${error.message}`);
-  }
-
-  const body = await response.json().catch(() => ({}));
-
-  if (!response.ok) {
-    const detail = `Gemini returned ${response.status}: ${body.error?.message || 'unknown error'}`;
-
-    if (response.status === 400 && /api key/i.test(detail)) {
-      throw configError(detail);
-    }
-    if (response.status === 401 || response.status === 403) {
-      throw configError(detail);
-    }
-    if (response.status === 404) {
-      throw configError(`${detail} (check GEMINI_MODEL)`);
-    }
-    if (response.status === 429) {
-      throw providerError(detail, 'The free AI limit was reached. Please wait a minute and try again.');
-    }
-    throw providerError(detail);
-  }
-
-  const candidate = body.candidates?.[0];
-  const text = candidate?.content?.parts
-    ?.map((part) => part.text || '')
-    .join('') || '';
-
-  if (!text) {
-    throw providerError(
-      `Gemini returned no text (finishReason: ${candidate?.finishReason || body.promptFeedback?.blockReason || 'unknown'}).`,
-      'These photos could not be analysed. Try different photos of the room.'
-    );
-  }
-
-  return text;
-}
 
 let anthropicClient = null;
 
@@ -218,7 +147,7 @@ async function askDemo(prompt, photos) {
     wallColor: '#e6ded3',
     floorMaterial: 'light oak laminate',
     confidence: 'low',
-    notes: `Demo mode: this room was not read from your ${photos.length} photo(s). Set AI_PROVIDER=gemini or claude for a real scan.`,
+    notes: `Demo mode: this room was not read from your ${photos.length} photo(s). Set AI_PROVIDER=claude for a real scan.`,
     items: [
       { name: 'Bed', wall: null, x: 0.4, y: 0, z: -0.75, angle: 0 },
       { name: 'Nightstand', wall: null, x: 1.45, y: 0, z: -1.55, angle: 0 },
@@ -235,7 +164,6 @@ async function askDemo(prompt, photos) {
 }
 
 const providers = {
-  gemini: askGemini,
   claude: askClaude,
   demo: askDemo,
 };
@@ -419,7 +347,7 @@ scanRouter.post(
       ? knownLengthValue
       : null;
 
-    const providerName = (process.env.AI_PROVIDER || 'gemini').toLowerCase();
+    const providerName = (process.env.AI_PROVIDER || 'claude').toLowerCase();
     const ask = providers[providerName];
 
     if (!ask) {

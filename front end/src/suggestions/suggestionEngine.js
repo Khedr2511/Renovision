@@ -14,6 +14,7 @@
 // No external service or AI API is used.
 
 import {
+  ceilingPieces,
   architecture,
   clearances,
   decorative,
@@ -95,6 +96,11 @@ function behindWall(angle) {
 }
 
 function footprint(item, ctx) {
+  // Ceiling lights take no floor space.
+  if (ceilingPieces.has(item.name)) {
+    return { minX: item.x, maxX: item.x, minZ: item.z, maxZ: item.z }
+  }
+
   const { w, d } = size(item.name, ctx)
   const c = Math.abs(Math.cos(rad(item.angle)))
   const s = Math.abs(Math.sin(rad(item.angle)))
@@ -232,7 +238,7 @@ function hslToHex(h, s, l) {
 // Reading the room.
 
 function describeRoom(state, ctx, insights = {}) {
-  const floor = state.pieces.filter((item) => !item.wall)
+  const floor = state.pieces.filter((item) => !item.wall && !ceilingPieces.has(item.name))
   const wall = state.pieces.filter((item) => item.wall)
   const doors = wall.filter((item) => item.name === 'Door')
   const windowItems = wall.filter((item) => windows.includes(item.name))

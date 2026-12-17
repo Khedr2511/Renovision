@@ -31,12 +31,14 @@ from fastapi.responses import JSONResponse
 from PIL import ExifTags, Image, ImageOps
 
 import geometry
+import merge
 
 DETECTOR_ID = os.environ.get("DETECTOR_MODEL", "IDEA-Research/grounding-dino-base")
 DEPTH_ID = os.environ.get(
     "DEPTH_MODEL", "depth-anything/Depth-Anything-V2-Metric-Indoor-Base-hf"
 )
 DETECTION_THRESHOLD = float(os.environ.get("DETECTION_THRESHOLD", "0.3"))
+DEBUG_DIR = os.environ.get("DEBUG_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "debug"))
 MAX_SIDE = 1024
 DEFAULT_FOCAL_35MM = 26  # typical phone main camera (about 69° wide)
 
@@ -85,7 +87,44 @@ PROMPTS = {
     "whiteboard": ["Whiteboard"],
     "wall shelf": ["Wall shelf"],
     "wall lamp": ["Wall light"],
+    "air conditioner": ["Air conditioner"],
+    "chandelier": ["Chandelier", "Ceiling light"],
+    "ceiling light": ["Ceiling light", "Chandelier"],
+    "pendant lamp": ["Ceiling light", "Chandelier"],
+    "lampshade": ["Ceiling light", "Chandelier"],
+    "bedside table": ["Nightstand", "Side table"],
+    "wall mirror": ["Mirror"],
+    "vanity mirror": ["Mirror"],
+    "dressing table": ["Dresser", "Desk"],
 }
+
+# Things that are often in a room but are not furniture. They are detected
+# too, so that a bag or a pile of clothes is labelled as what it is (and then
+# dropped) instead of being forced into the closest furniture prompt.
+DISTRACTORS = [
+    "bag", "backpack", "handbag", "suitcase", "clothes", "pile of clothes",
+    "jacket", "pillow", "blanket", "towel", "person", "cardboard box", "toy",
+    "shoes", "bottle", "laptop", "fan", "trash can",
+]
+
+# Some prompts produce many false positives; they need a higher score.
+MIN_SCORE = {
+    "chair": 0.45, "office chair": 0.45, "armchair": 0.42, "bar stool": 0.45,
+    "bench": 0.45, "ottoman": 0.45, "side table": 0.4, "laundry basket": 0.45,
+    "potted plant": 0.4, "rug": 0.42, "cabinet": 0.4, "shower": 0.42,
+    "desk": 0.35, "dressing table": 0.35,
+}
+
+# Plausible room sizes (longest side, metres). A scan beyond this means the
+# depth went wrong (often the view through a window).
+ROOM_LIMITS = {
+    "Bedroom": (2.2, 7.0, 4.2), "Office": (2.0, 8.0, 4.0), "Bathroom": (1.4, 5.0, 2.8),
+    "Kitchen": (1.8, 8.0, 3.8), "Living room": (2.5, 10.0, 5.5),
+}  # (minimum, maximum, typical)
+
+# Items that hang from the ceiling (in the designer they are floor-catalog
+# items drawn at the top of the room).
+CEILING_ITEMS = {"Chandelier", "Ceiling light"}
 
 ROOM_VOTES = {
     "Bedroom": {"Bed": 5, "Single bed": 5, "Nightstand": 2, "Wardrobe": 2, "Dresser": 1},
@@ -95,7 +134,8 @@ ROOM_VOTES = {
     "Office": {"Desk": 3, "Office chair": 3, "Filing cabinet": 3, "Whiteboard": 2},
 }
 
-MAX_PER_ITEM = {"Dining chair": 8, "Bar stool": 4, "Window": 4, "Plant": 4, "Picture frame": 4}
+MAX_PER_ITEM = {"Dining chair": 8, "Bar stool": 4, "Window": 4, "Plant": 4, "Picture frame": 4,
+                "Ceiling light": 6}
 
 app = FastAPI(title="Renovision AI service")
 app.add_middleware(
@@ -187,6 +227,9 @@ def load_photo(data: bytes):
     return image, fov
 
 
+LAST_DETECTIONS = []   # every raw detection of the last photo, for debugging
+
+
 def detect(image: Image.Image):
     """Grounding DINO with the prompts in a few groups (its text limit is
     256 tokens), written as "bed. sofa. armchair." like in the paper."""
@@ -194,11 +237,11 @@ def detect(image: Image.Image):
 
     loaded = models()
     processor, model, dev = loaded["processor"], loaded["detector"], loaded["device"]
-    prompts = list(PROMPTS)
+    prompts = list(PROMPTS) + DISTRACTORS
     detections = []
 
-    for start in range(0, len(prompts), 22):
-        text = ". ".join(prompts[start:start + 22]) + "."
+    for start in range(0, len(prompts), 24):
+        text = ". ".join(prompts[start:start + 24]) + "."
         inputs = processor(images=image, text=text, return_tensors="pt").to(dev)
         with torch.no_grad():
             outputs = model(**inputs)
@@ -219,15 +262,27 @@ def detect(image: Image.Image):
                     "box": [float(value) for value in box.tolist()],
                 })
 
-    return suppress_duplicates(detections)
+    return filter_detections(detections)
+
+
+def filter_detections(detections):
+    """Drop weak and duplicate boxes, then the non-furniture ones."""
+    LAST_DETECTIONS.clear()
+    LAST_DETECTIONS.extend(detections)
+    strong = [d for d in detections if d["score"] >= MIN_SCORE.get(d["prompt"], DETECTION_THRESHOLD)]
+    kept = suppress_duplicates(strong)
+    for det in detections:
+        det["kept"] = any(det is k for k in kept) and det["prompt"] not in DISTRACTORS
+    return [d for d in kept if d["prompt"] not in DISTRACTORS]
 
 
 def match_prompt(label: str):
     """Grounding DINO sometimes returns merged phrases; find the prompt."""
     label = label.strip().lower().rstrip(".")
-    if label in PROMPTS:
+    known = list(PROMPTS) + DISTRACTORS
+    if label in known:
         return label
-    matches = [prompt for prompt in PROMPTS if prompt in label]
+    matches = [prompt for prompt in known if prompt in label]
     return max(matches, key=len) if matches else None
 
 
@@ -239,10 +294,23 @@ def iou(a, b):
     return inter / max(1e-6, area(a) + area(b) - inter)
 
 
+# Pairs that really do overlap in a photo (curtains hang over windows).
+CAN_OVERLAP = [{"window", "curtains"}, {"bed", "pillow"}, {"bed", "blanket"}]
+
+
 def suppress_duplicates(detections):
+    """One box per object. Distractors (bag, clothes...) get a small head
+    start, so a bag that also looks a bit like a chair stays a bag."""
+    def rank(det):
+        return det["score"] * (1.15 if det["prompt"] in DISTRACTORS else 1.0)
+
     kept = []
-    for det in sorted(detections, key=lambda d: -d["score"]):
-        if all(iou(det["box"], other["box"]) < 0.6 for other in kept):
+    for det in sorted(detections, key=lambda d: -rank(d)):
+        if all(
+            iou(det["box"], other["box"]) < 0.5
+            or {det["prompt"], other["prompt"]} in CAN_OVERLAP
+            for other in kept
+        ):
             kept.append(det)
     return kept
 
@@ -279,8 +347,71 @@ def catalog_name(prompt, room_type, catalogs):
     return next((name for name in PROMPTS[prompt] if name in allowed), None)
 
 
+def measure_photo(image, fov, detections, depth, room_type, catalogs, index, allow_size_fix):
+    """Measure one photo on its own: its room box and every detected item
+    in designer coordinates (centred on that photo's room)."""
+    wall_items = set(catalogs["wallCatalog"][room_type])
+    sizes = catalogs["models"]
+    camera = geometry.camera_from_fov(image.width, image.height, fov)
+    points, pixels = geometry.back_project(depth, camera)
+    floor = geometry.fit_floor(points, pixels, image.height)
+    frame = geometry.floor_frame(floor)
+    aligned = geometry.to_floor_frame(points, frame)
+
+    named = []
+    for det in detections:
+        name = catalog_name(det["prompt"], room_type, catalogs)
+        if name and name in sizes:
+            named.append((name, det))
+
+    # Fix the depth model's scale with doors/wardrobes and the camera height.
+    ratios = [r for r in (geometry.reference_ratio(n, d["box"], aligned, pixels, camera, frame) for n, d in named) if r]
+    depth_fix = geometry.depth_scale(frame[3] if floor else None, ratios)
+    aligned = aligned * depth_fix
+
+    # Turn the room so the walls line up with the axes (photos from a corner).
+    yaw = geometry.wall_yaw(aligned)
+    aligned = geometry.rotate_yaw(aligned, yaw)
+    room = geometry.estimate_room(aligned, frame[3] * depth_fix)
+
+    # Sanity limit: a bedroom is not 12 m long. If the depth still went wrong,
+    # bring the room back to a typical size for its type (the user can type
+    # the real wall length for an exact size).
+    minimum, maximum, typical = ROOM_LIMITS.get(room_type, (2.0, 10.0, 4.5))
+    size_fix = 1.0
+    longest = max(room.length, room.width)
+    if allow_size_fix and not minimum <= longest <= maximum:
+        size_fix = typical / longest
+        aligned = aligned * size_fix
+        room = geometry.estimate_room(aligned, room.camera_height * size_fix)
+
+    items, counts = [], {}
+    camera_x, camera_z = room.to_designer(0.0, 0.0)
+    for name, det in named:
+        kind = "ceiling" if name in CEILING_ITEMS else "wall" if name in wall_items else "floor"
+        item = geometry.place_object(name, det["box"], kind, aligned, pixels, room, sizes[name][:3])
+        if item is None:
+            continue
+        if name == "Window" and "Large window" in wall_items:
+            x0, _, x1, _ = det["box"]
+            distance = math.hypot(item["x"] - camera_x, item["z"] - camera_z)
+            if (x1 - x0) * max(distance, 0.5) / camera.focal > 1.6:
+                item["name"] = "Large window"
+        counts[item["name"]] = counts.get(item["name"], 0) + 1
+        if counts[item["name"]] > MAX_PER_ITEM.get(item["name"], 3):
+            continue
+        item["source"] = {"photo": index, "box": normalise(det["box"], image), "score": round(det["score"], 2)}
+        items.append(item)
+
+    return {
+        "room": room, "items": items, "aligned": aligned, "pixels": pixels,
+        "floor": floor, "depth_fix": depth_fix, "ratios": ratios, "yaw": yaw,
+        "size_fix": size_fix, "longest": longest,
+    }
+
+
 def build_scan(photos, catalogs, room_hint, known_length):
-    """photos: list of (image, fov, detections, depth or None)."""
+    """photos: list of (image, fov, detections, depth)."""
     all_candidates = [
         name for _, _, dets, _ in photos for det in dets for name in PROMPTS[det["prompt"]][:1]
     ]
@@ -290,89 +421,76 @@ def build_scan(photos, catalogs, room_hint, known_length):
 
     image, fov, detections, depth = photos[0]
     rgb = np.asarray(image)
-    camera = geometry.camera_from_fov(image.width, image.height, fov)
-    points, pixels = geometry.back_project(depth, camera)
-    floor = geometry.fit_floor(points, pixels, image.height)
-    frame = geometry.floor_frame(floor)
-    aligned = geometry.to_floor_frame(points, frame)
-    room = geometry.estimate_room(aligned, frame[3])
+    first = measure_photo(image, fov, detections, depth, room_type, catalogs, 0, not known_length)
+    room, aligned, pixels, floor = first["room"], first["aligned"], first["pixels"], first["floor"]
+    depth_fix, ratios, yaw, size_fix, longest = (
+        first["depth_fix"], first["ratios"], first["yaw"], first["size_fix"], first["longest"])
+
+    # The other photos: measure each, then turn it to fit photo 1.
+    others = []
+    for index, (other, other_fov, other_dets, other_depth) in enumerate(photos[1:], start=1):
+        if other_depth is None:
+            continue
+        measured = measure_photo(other, other_fov, other_dets, other_depth, room_type, catalogs, index, True)
+        others.append((measured["items"], (measured["room"].length, measured["room"].width)))
+
+    merged, merge_notes = merge.merge(
+        first["items"], (room.length, room.width), others, sizes, wall_items, CEILING_ITEMS)
 
     scale = 1.0
     if known_length:
         scale = known_length / max(room.length, room.width)
+    length, width = room.length * scale, room.width * scale
 
-    items, review, counts = [], [], {}
-
-    def add(item, source):
-        counts[item["name"]] = counts.get(item["name"], 0) + 1
-        if counts[item["name"]] > MAX_PER_ITEM.get(item["name"], 3):
-            return
+    items = []
+    for item in merged:
         for key in ("x", "z"):
             item[key] = round(item[key] * scale, 2)
-        item["source"] = source
         items.append(item)
 
-    first_counts = {}
-    for det in detections:
-        name = catalog_name(det["prompt"], room_type, catalogs)
-        if not name or name not in sizes:
-            continue
-        first_counts[name] = first_counts.get(name, 0) + 1
-        item = geometry.place_object(
-            name, det["box"], name in wall_items, aligned, pixels, room, sizes[name][:3]
-        )
-        if item is None:
-            continue
-        if name == "Window" and "Large window" in wall_items:
-            x0, _, x1, _ = det["box"]
-            distance = room.width / 2 - geometry.CAMERA_TO_FRONT_WALL - item["z"]
-            if (x1 - x0) * max(distance, 0.5) / camera.focal > 1.6:
-                item["name"] = "Large window"
-        add(item, {"photo": 0, "box": normalise(det["box"], image), "score": round(det["score"], 2)})
-
-    # Objects that only appear in the other photos.
-    extra = {}
-    for index, (other, _, dets, _) in enumerate(photos[1:], start=1):
-        seen = {}
-        for det in dets:
-            name = catalog_name(det["prompt"], room_type, catalogs)
-            if name and name in sizes:
-                seen.setdefault(name, []).append(det)
-        for name, found in seen.items():
-            missing = len(found) - first_counts.get(name, 0)
-            if missing > len(extra.get(name, [])):
-                extra[name] = [
-                    {"photo": index, "box": normalise(det["box"], other), "score": round(det["score"], 2)}
-                    for det in found[:missing]
-                ]
-
-    length, width = room.length * scale, room.width * scale
-    slot = 0
-    for name, sources in extra.items():
-        for source in sources:
-            x = ((slot % 3) - 1) * length * 0.25 / scale
-            slot += 1
-            if name in wall_items:
-                item = {"name": name, "wall": "front", "x": x, "y": 0 if name == "Door" else 1.0, "z": 0, "angle": 0}
-            else:
-                item = {"name": name, "wall": None, "x": x, "y": 0, "z": (width / 2 - 0.8) / scale, "angle": 180}
-            add(item, {**source, "rough": True})
-
-    # Colours: wall = surfaces near the back wall; floor = the floor plane.
-    near_back = (np.abs(aligned[:, 2] - room.back) < 0.25) & (aligned[:, 1] > 0.3) & (aligned[:, 1] < 2.0)
-    on_floor = np.abs(aligned[:, 1]) < 0.03
-    wall_colour = geometry.median_colour(rgb, pixels, near_back)
-    floor_colour = geometry.median_colour(rgb, pixels, on_floor)
+    # Colours: the most common colour on the walls (above the furniture and
+    # outside every detected object) and on the floor.
+    boxes = [d["box"] for d in detections]
+    wall_points = geometry.wall_mask(aligned, pixels, room, boxes)
+    if wall_points.sum() < 50:
+        wall_points = ((aligned[:, 1] > 1.4) & (aligned[:, 1] < 2.4)
+                       & ~geometry.in_boxes(pixels, boxes))
+    on_floor = (np.abs(aligned[:, 1]) < 0.04) & ~geometry.in_boxes(pixels, boxes)
+    wall_colour = geometry.dominant_colour(rgb, pixels, wall_points)
+    floor_colour = geometry.dominant_colour(rgb, pixels, on_floor)
 
     notes = [
         f"Measured on your computer with Grounding DINO and Depth Anything V2 (metric indoor).",
-        f"Camera about {room.camera_height:.1f} m above the floor." if floor else
+        f"Camera about {room.camera_height:.1f} m above the floor"
+        + (f"; depth corrected by {depth_fix:.2f}x." if abs(depth_fix - 1) > 0.02 else ".") if floor else
         "The floor was not clearly visible, so the camera height was assumed.",
     ]
     if known_length:
         notes.append("Room size is scaled to the wall length you entered.")
-    if slot:
-        notes.append(f"{slot} item(s) seen only in your other photos were placed near the front; drag them into place.")
+    elif size_fix != 1.0:
+        notes.append(f"The measured room ({longest:.1f} m) was not realistic for a {room_type.lower()}, "
+                     "so it was scaled to a typical size. Enter your longest wall for the real size.")
+    else:
+        notes.append("Tip: enter your longest wall for an exact room size.")
+    notes.extend(merge_notes)
+
+    confidence = "high" if floor and len(items) >= 3 else "medium" if floor else "low"
+    if size_fix != 1.0:
+        confidence = "low"
+
+    save_debug(image, depth, aligned, pixels, room, {
+        "fov": round(fov, 1),
+        "floorFound": floor is not None,
+        "cameraHeight": round(float(room.camera_height), 2),
+        "depthFix": round(depth_fix, 3),
+        "referenceRatios": [round(r, 3) for r in ratios],
+        "sizeFix": round(size_fix, 3),
+        "yawDegrees": round(math.degrees(yaw), 1),
+        "walls": {"left": room.left, "right": room.right, "near": room.near, "far": room.far},
+        "wallsSeen": room.seen,
+        "wallColour": geometry.to_hex(wall_colour) if wall_colour is not None else None,
+        "wallColourPoints": int(wall_points.sum()),
+    })
 
     return {
         "roomType": room_type,
@@ -380,10 +498,57 @@ def build_scan(photos, catalogs, room_hint, known_length):
                  "width": round(float(np.clip(width, 1.5, 15)), 2)},
         "wallColor": geometry.to_hex(wall_colour) if wall_colour is not None else "#e5e9ee",
         "floorMaterial": f"floor colour {geometry.to_hex(floor_colour)}" if floor_colour is not None else "",
-        "confidence": "high" if floor and len(items) >= 3 else "medium" if floor else "low",
+        "confidence": confidence,
         "notes": " ".join(notes),
         "items": items,
     }
+
+
+def save_debug(image, depth, aligned, pixels, room, stats):
+    """Save pictures of what the models saw, in ai-service/debug/:
+    detections.jpg (every box, kept in green, dropped in red), depth.png,
+    topdown.png (the room from above with the walls found) and scan.json.
+    Never fails the scan."""
+    try:
+        from PIL import ImageDraw
+
+        os.makedirs(DEBUG_DIR, exist_ok=True)
+
+        boxes = image.copy()
+        draw = ImageDraw.Draw(boxes)
+        for det in LAST_DETECTIONS:
+            colour = (40, 200, 60) if det.get("kept") else (230, 50, 50)
+            draw.rectangle(det["box"], outline=colour, width=3)
+            draw.text((det["box"][0] + 4, det["box"][1] + 4),
+                      f'{det["prompt"]} {det["score"]:.2f}', fill=colour)
+        boxes.save(os.path.join(DEBUG_DIR, "detections.jpg"), quality=90)
+
+        d = np.clip(depth, 0, 10) / 10
+        Image.fromarray((255 * (1 - d)).astype(np.uint8)).save(os.path.join(DEBUG_DIR, "depth.png"))
+
+        size, scale = 600, 40   # 40 px per metre, camera in the middle
+        top = Image.new("RGB", (size, size), "white")
+        draw = ImageDraw.Draw(top)
+        to_px = lambda x, z: (size / 2 + x * scale, size / 2 - z * scale)  # noqa: E731
+        sample = aligned[(aligned[:, 1] > 0.15) & (aligned[:, 1] < 2.6)][::3]
+        for x, _, z in sample:
+            px, pz = to_px(x, z)
+            if 0 <= px < size and 0 <= pz < size:
+                top.putpixel((int(px), int(pz)), (120, 120, 120))
+        draw.rectangle([*to_px(room.left, room.far), *to_px(room.right, room.near)],
+                       outline=(30, 90, 220), width=2)
+        draw.ellipse([size / 2 - 4, size / 2 - 4, size / 2 + 4, size / 2 + 4], fill=(230, 50, 50))
+        draw.text((6, 6), f"room {room.length:.2f} x {room.width:.2f} m (grid 1 m)", fill=(0, 0, 0))
+        for m in range(-7, 8):
+            for value in (size / 2 + m * scale,):
+                draw.line([(value, 0), (value, 4)], fill=(0, 0, 0))
+                draw.line([(0, value), (4, value)], fill=(0, 0, 0))
+        top.save(os.path.join(DEBUG_DIR, "topdown.png"))
+
+        with open(os.path.join(DEBUG_DIR, "scan.json"), "w") as file:
+            json.dump({**stats, "detections": LAST_DETECTIONS}, file, indent=2, default=float)
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
 
 
 def normalise(box, image):
@@ -458,7 +623,12 @@ def run_scan(datas, catalog_data, roomType, known):
         except Exception as error:  # noqa: BLE001
             raise HTTPException(400, f"Photo {index + 1} could not be read.") from error
         detections = detect(image)
-        depth = metric_depth(image) if index == 0 else None
+        if index == 0:
+            first_photo_detections = list(LAST_DETECTIONS)
+        depth = metric_depth(image)
         loaded.append((image, fov, detections, depth))
+
+    # The debug pictures show the first photo, which the room is measured from.
+    LAST_DETECTIONS[:] = first_photo_detections
 
     return {"scan": build_scan(loaded, catalog_data, roomType or None, known), "provider": "local-ai-service"}

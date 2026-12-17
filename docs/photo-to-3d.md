@@ -18,7 +18,7 @@ The scan has three AI engines, chosen in the scan form:
   Face models (SegFormer and Depth Anything V2) in the browser with transformers.js; no API key and no server
   call. See "On-device scan" below.
 - **Cloud AI on the server.** Sends the photos to the backend, which calls
-  Gemini or Claude (steps below).
+  Claude (steps below).
 
 ### On-device scan (open-source models)
 
