@@ -20,7 +20,7 @@ export const essentials = {
   'Living room': [
     { anyOf: ['Sofa'], why: 'A sofa is the main seating of a living room.' },
     { anyOf: ['TV stand', 'Wall TV'], why: 'Most living rooms are arranged around a TV or another focal point.' },
-    { anyOf: ['Floor lamp', 'Wall light'], why: 'A second light source makes the room cosy in the evening.' },
+    { anyOf: ['Floor lamp', 'Wall light', 'Chandelier'], why: 'A second light source makes the room cosy in the evening.' },
   ],
   Bedroom: [
     { anyOf: ['Bed', 'Single bed'], why: 'Every bedroom needs a bed.' },
@@ -78,6 +78,10 @@ export const decorative = [
   'Ottoman', 'Bench', 'Side table', 'Laundry basket', 'Plant',
   'Armchair', 'Sideboard', 'Bookshelf', 'Floor lamp',
 ]
+
+// Lights that hang from the ceiling. They are in the floor catalog so they
+// can be placed anywhere, but they take no floor space.
+export const ceilingPieces = new Set(['Ceiling light', 'Chandelier'])
 
 // Pieces that stand against a wall rather than in the open.
 export const wallHuggers = new Set([
@@ -149,6 +153,7 @@ export const roughPrices = {
   'Laundry basket': 400, 'Filing cabinet': 3000, Door: 6000, Window: 7000,
   'Large window': 12000, Curtains: 2500, 'Wall shelf': 900, 'Wall TV': 15000,
   'Picture frame': 500, 'Wall clock': 500, 'Wall light': 900, Mirror: 1500,
+  'Air conditioner': 25000, 'Ceiling light': 800, Chandelier: 4000,
   'Coat rack': 700, 'Wall cabinet': 3500, 'Towel rack': 600, Whiteboard: 1200,
 }
 

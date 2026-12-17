@@ -23,6 +23,9 @@ import {
 // Typical phone main camera: about 66° across the long side of the photo.
 const longSideFov = 66
 const cameraHeight = 1.4
+const ceilingHeight = 2.7
+// Lights that hang from the ceiling (floor-catalog items drawn at the top).
+const ceilingItems = new Set(['Ceiling light', 'Chandelier'])
 // Assume the photo is taken standing about this far in front of a wall.
 const cameraToWall = 0.4
 const segmentationSide = 640
@@ -79,6 +82,8 @@ const segmentClasses = {
   clock: ['Wall clock'],
   'bulletin board': ['Whiteboard'],
   sconce: ['Wall light'],
+  chandelier: ['Chandelier', 'Ceiling light'],
+  light: ['Ceiling light', 'Chandelier'],
 }
 
 // Big objects are usually one piece even when something hides part of them,
@@ -416,9 +421,16 @@ export function buildRoom({ photos, catalogs, roomHint, knownLength }) {
     const boxHeight = Math.max(1, box.ymax - box.ymin)
     const estimates = []
     const isWallItem = wallItems.has(name)
+    const isCeilingItem = ceilingItems.has(name)
     const belowHorizon = box.ymax - cy
+    const aboveHorizon = cy - box.ymin
 
-    if ((!isWallItem || name === 'Door') && belowHorizon > H * 0.03 && box.ymax < H * 0.98) {
+    // Ceiling lights: the top of the box touches the ceiling.
+    if (isCeilingItem && aboveHorizon > H * 0.03 && box.ymin > 2) {
+      estimates.push(((ceilingHeight - cameraHeight) * focal) / aboveHorizon)
+    }
+
+    if (!isCeilingItem && (!isWallItem || name === 'Door') && belowHorizon > H * 0.03 && box.ymax < H * 0.98) {
       estimates.push((cameraHeight * focal) / belowHorizon)
     }
 
@@ -430,7 +442,7 @@ export function buildRoom({ photos, catalogs, roomHint, knownLength }) {
     // Bottom cut off by the photo edge: the top of a low object, seen from
     // above, still gives its distance.
     const objectTop = realHeight(models, name)
-    if (!isWallItem && box.ymax >= H - 2 && objectTop < cameraHeight - 0.2 && box.ymin - cy > H * 0.03) {
+    if (!isWallItem && !isCeilingItem && box.ymax >= H - 2 && objectTop < cameraHeight - 0.2 && box.ymin - cy > H * 0.03) {
       estimates.push(((cameraHeight - objectTop) * focal) / (box.ymin - cy))
     }
 

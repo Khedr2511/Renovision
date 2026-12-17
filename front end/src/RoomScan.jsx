@@ -332,7 +332,7 @@ export default function RoomScan({
               In-browser models (quick, less accurate)
             </option>
             <option value="cloud">
-              Cloud AI on the server
+              Cloud AI on the server (Claude)
             </option>
           </select>
         </label>
@@ -385,9 +385,11 @@ export default function RoomScan({
 
       {engine !== 'cloud' && !scanning && !scan && (
         <p className="designer-muted">
-          Tip: for the first photo, stand against one wall and
-          aim straight at the opposite wall. The room layout is
-          measured from that photo.
+          Tip: the room is measured from the first photo. Use the normal 1x
+          camera (not 0.5x ultra-wide), hold the phone level at chest height,
+          stand in a corner and aim across the room so the floor and the far
+          walls are visible. Entering the longest wall above gives the most
+          accurate size.
         </p>
       )}
 

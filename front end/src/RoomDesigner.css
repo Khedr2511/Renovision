@@ -510,3 +510,9 @@
       border-color 150ms ease;
   }
 }
+
+.designer-loading {
+  padding: 48px 0;
+  color: #5b6773;
+  text-align: center;
+}

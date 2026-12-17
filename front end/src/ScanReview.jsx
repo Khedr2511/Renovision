@@ -18,7 +18,15 @@ export default function ScanReview({
   const [width, setWidth] = useState(String(scan.room.width))
   const [wallColor, setWallColor] = useState(scan.wallColor)
   const [items, setItems] = useState(() =>
-    scan.items.map((item, index) => ({ ...item, key: index, keep: true })),
+    // Furniture the detector was unsure about (under 40%) starts unticked:
+    // in real photos these are often clothes or bags. Doors, windows and
+    // other wall items are kept, since they are usually right even when
+    // the score is low.
+    scan.items.map((item, index) => ({
+      ...item,
+      key: index,
+      keep: Boolean(item.wall) || (item.source?.score ?? 1) >= 0.4,
+    })),
   )
   const [hovered, setHovered] = useState(null)
   const [addName, setAddName] = useState('')
@@ -202,6 +210,7 @@ export default function ScanReview({
               {item.wall ? `${item.wall} wall` : 'floor'}
               {item.source?.score != null && ` · ${Math.round(item.source.score * 100)}% sure`}
               {item.source?.rough && ' · position approximate'}
+              {!item.wall && (item.source?.score ?? 1) < 0.4 && ' · unsure, tick it if it is right'}
               {item.added && ' · added by you'}
             </small>
           </li>
