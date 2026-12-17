@@ -14,7 +14,14 @@ import {
 } from './suggestions/suggestionEngine.js'
 
 const wallHeight = 2.7
-const designStorageKey = 'renovision-room-design-v1'
+// Logged-in users save their design on the server (one per account).
+// Visitors who are not logged in keep theirs in this browser only.
+const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:5000'
+const guestStorageKey = 'renovision-room-design-guest'
+// Before designs were saved per account, every user of this browser shared
+// this key. It is moved to the guest slot once so it no longer appears for
+// newly registered users.
+const oldSharedStorageKey = 'renovision-room-design-v1'
 
 const importedModels = {
   Sofa: { file: '/models/sofa.glb' },
@@ -42,6 +49,8 @@ const floorCatalog = {
     'Floor lamp',
     'Plant',
     'Rug',
+    'Ceiling light',
+    'Chandelier',
   ],
   Bedroom: [
     'Bed',
@@ -56,6 +65,8 @@ const floorCatalog = {
     'Floor lamp',
     'Plant',
     'Rug',
+    'Ceiling light',
+    'Chandelier',
   ],
   Kitchen: [
     'Dining table',
@@ -68,6 +79,8 @@ const floorCatalog = {
     'Dishwasher',
     'Fridge',
     'Plant',
+    'Ceiling light',
+    'Chandelier',
   ],
   Bathroom: [
     'Vanity',
@@ -78,6 +91,8 @@ const floorCatalog = {
     'Washing machine',
     'Laundry basket',
     'Plant',
+    'Ceiling light',
+    'Chandelier',
   ],
   Office: [
     'Desk',
@@ -89,6 +104,8 @@ const floorCatalog = {
     'Floor lamp',
     'Plant',
     'Rug',
+    'Ceiling light',
+    'Chandelier',
   ],
 }
 
@@ -103,6 +120,7 @@ const wallCatalog = {
     'Picture frame',
     'Wall clock',
     'Wall light',
+    'Air conditioner',
   ],
   Bedroom: [
     'Door',
@@ -114,6 +132,7 @@ const wallCatalog = {
     'Picture frame',
     'Wall light',
     'Coat rack',
+    'Air conditioner',
   ],
   Kitchen: [
     'Door',
@@ -124,6 +143,7 @@ const wallCatalog = {
     'Wall shelf',
     'Wall clock',
     'Coat rack',
+    'Air conditioner',
   ],
   Bathroom: [
     'Door',
@@ -145,6 +165,7 @@ const wallCatalog = {
     'Picture frame',
     'Wall clock',
     'Wall light',
+    'Air conditioner',
   ],
 }
 
@@ -200,6 +221,10 @@ const models = {
   Window: [1.2, 0.1, 1.2, '#cfd8df', 'window'],
   'Large window': [2.0, 0.1, 1.5, '#cfd8df', 'window'],
   Curtains: [1.6, 0.12, 2.3, '#c7b8d6', 'curtain'],
+  'Air conditioner': [0.9, 0.24, 0.3, '#f4f6f7', 'ac'],
+  // Ceiling lights are floor-catalog items drawn hanging from the ceiling.
+  'Ceiling light': [0.45, 0.45, 0.12, '#fff4d6', 'ceiling'],
+  Chandelier: [0.7, 0.7, 0.7, '#c9a35c', 'chandelier'],
 }
 
 // Wall items that stand on the floor instead of hanging at a chosen height.
@@ -207,6 +232,7 @@ const floorStandingWallItems = new Set(['Door'])
 
 // Starting base height for new wall items, in metres.
 const defaultBaseHeight = {
+  'Air conditioner': 2.15,
   Window: 0.9,
   'Large window': 0.7,
   Curtains: 0.25,
@@ -286,13 +312,44 @@ const suggestionContext = {
   fit: fitPlacement,
 }
 
-function readSavedDesign() {
+function readGuestDesign() {
   try {
-    const raw = localStorage.getItem(designStorageKey)
-    if (!raw) return null
+    const old = localStorage.getItem(oldSharedStorageKey)
+    if (old !== null) {
+      if (localStorage.getItem(guestStorageKey) === null) {
+        localStorage.setItem(guestStorageKey, old)
+      }
+      localStorage.removeItem(oldSharedStorageKey)
+    }
 
-    const saved = JSON.parse(raw)
+    const raw = localStorage.getItem(guestStorageKey)
+    return raw ? JSON.parse(raw) : null
+  } catch {
+    return null
+  }
+}
 
+// Load the design for whoever is using the designer: the logged-in user's
+// own design from the server, or the guest design from this browser.
+async function loadDesignOwner() {
+  try {
+    const response = await fetch(`${apiUrl}/api/design`, {
+      credentials: 'include',
+    })
+
+    if (response.ok) {
+      const { userId, design } = await response.json()
+      return { userId, design }
+    }
+  } catch {
+    // Backend not running: fall back to the guest design.
+  }
+
+  return { userId: null, design: readGuestDesign() }
+}
+
+function validateDesign(saved) {
+  try {
     if (
       !saved ||
       saved.version !== 1 ||
@@ -697,6 +754,63 @@ function makeModel(name) {
       door.rotation.x = Math.PI / 2
       door.position.set(0, h * 0.45, d / 2 + 0.01)
       group.add(door)
+      break
+    }
+
+    case 'ac':
+      // Split-unit air conditioner: body, air outlet and a small display.
+      box([w, h, d], [0, h / 2, 0], color, true)
+      box([w * 0.86, h * 0.12, 0.02], [0, h * 0.16, d / 2 + 0.005], '#59636b')
+      box([w * 0.9, 0.01, d * 0.6], [0, h * 0.3, d * 0.2], '#dfe3e6')
+      box([0.06, 0.02, 0.01], [w * 0.36, h * 0.62, d / 2 + 0.005], '#4fc3f7')
+      break
+
+    case 'ceiling': {
+      // Flush ceiling light: a base plate and a glowing diffuser.
+      const top = wallHeight
+      box([w * 0.5, 0.03, d * 0.5], [0, top - 0.015, 0], '#e8e8e8')
+      const diffuser = new THREE.Mesh(
+        new THREE.CylinderGeometry(w / 2, w * 0.42, h * 0.75, 32),
+        new THREE.MeshStandardMaterial({
+          color,
+          emissive: '#ffe2a8',
+          emissiveIntensity: 0.8,
+        }),
+      )
+      diffuser.position.y = top - 0.03 - (h * 0.75) / 2
+      group.add(diffuser)
+      break
+    }
+
+    case 'chandelier': {
+      // Rod from the ceiling, a central body and a ring of arms with bulbs.
+      const top = wallHeight
+      const metal = new THREE.MeshStandardMaterial({
+        color,
+        metalness: 0.6,
+        roughness: 0.35,
+      })
+      const glow = new THREE.MeshStandardMaterial({
+        color: '#fff6dc',
+        emissive: '#ffd890',
+        emissiveIntensity: 1,
+      })
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, h * 0.45, 8), metal)
+      rod.position.y = top - h * 0.225
+      group.add(rod)
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 12), metal)
+      body.position.y = top - h * 0.5
+      group.add(body)
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(w * 0.4, 0.012, 8, 40), metal)
+      ring.rotation.x = Math.PI / 2
+      ring.position.y = top - h * 0.62
+      group.add(ring)
+      for (let k = 0; k < 6; k += 1) {
+        const a = (k / 6) * Math.PI * 2
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 10), glow)
+        bulb.position.set(Math.cos(a) * w * 0.4, top - h * 0.55, Math.sin(a) * w * 0.4)
+        group.add(bulb)
+      }
       break
     }
 
@@ -1518,8 +1632,40 @@ function RoomCanvas({
   )
 }
 
-export default function RoomDesigner() {
-  const [savedDesign] = useState(readSavedDesign)
+// Loads the right person's design first, then shows the designer. The key
+// makes React start a fresh designer when a different user logs in.
+export default function RoomDesignerPage() {
+  const [owner, setOwner] = useState(null)
+
+  useEffect(() => {
+    let active = true
+    loadDesignOwner().then((result) => {
+      if (active) setOwner(result)
+    })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  if (!owner) {
+    return (
+      <main className="designer-page">
+        <p className="designer-loading">Loading your design…</p>
+      </main>
+    )
+  }
+
+  return (
+    <RoomDesigner
+      key={owner.userId ?? 'guest'}
+      userId={owner.userId}
+      initialDesign={owner.design}
+    />
+  )
+}
+
+function RoomDesigner({ userId, initialDesign }) {
+  const [savedDesign] = useState(() => validateDesign(initialDesign))
 
   const [type, setType] = useState(
     savedDesign?.type ?? '',
@@ -1856,24 +2002,40 @@ export default function RoomDesigner() {
     setWallColor(color)
   }
 
-  function saveDesign() {
+  async function saveDesign() {
     if (!room) return
 
-    try {
-      localStorage.setItem(
-        designStorageKey,
-        JSON.stringify({
-          version: 1,
-          type,
-          room,
-          pieces,
-          wallColor,
-          insights,
-        }),
-      )
+    const design = {
+      version: 1,
+      type,
+      room,
+      pieces,
+      wallColor,
+      insights,
+    }
 
+    if (userId) {
+      try {
+        const response = await fetch(`${apiUrl}/api/design`, {
+          method: 'PUT',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ design }),
+        })
+        const data = await response.json().catch(() => ({}))
+        if (!response.ok) throw new Error(data.error || 'Saving failed.')
+
+        setMessage('Design saved to your account.')
+      } catch (error) {
+        setMessage(`The design could not be saved: ${error.message}`)
+      }
+      return
+    }
+
+    try {
+      localStorage.setItem(guestStorageKey, JSON.stringify(design))
       setMessage(
-        'Design saved. You can reopen it in this browser.',
+        'Design saved in this browser. Log in to keep it in your account.',
       )
     } catch {
       setMessage(
@@ -1882,9 +2044,17 @@ export default function RoomDesigner() {
     }
   }
 
-  function clearSavedDesign() {
+  async function clearSavedDesign() {
     try {
-      localStorage.removeItem(designStorageKey)
+      if (userId) {
+        const response = await fetch(`${apiUrl}/api/design`, {
+          method: 'DELETE',
+          credentials: 'include',
+        })
+        if (!response.ok) throw new Error()
+      } else {
+        localStorage.removeItem(guestStorageKey)
+      }
       resetRoom()
     } catch {
       setMessage(

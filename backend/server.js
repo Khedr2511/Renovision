@@ -10,9 +10,7 @@ const {
   allowedOrigins,
 } = require("./auth");
 const { scanRouter } = require("./roomScan");
-const { generateAiPlan } = require("./renovationAI");
-const { generateConcept } = require("./renovationImages");
-const { rateLimit } = require("express-rate-limit");
+const { designRouter } = require("./designs");
 
 const app = express();
 const PORT = 5000;
@@ -32,6 +30,9 @@ app.use(sessionMiddleware);
 
 // Photo scanning parses its own, larger JSON bodies (room photos).
 app.use("/api/room-scan", scanRouter);
+
+// Each user's saved room design.
+app.use("/api/design", designRouter);
 
 app.use(express.json());
 
@@ -226,15 +227,12 @@ app.get("/", (req, res) => {
 });
 
 // Generate a renovation plan.
-app.post("/api/renovation-plan", async (req, res) => {
+app.post("/api/renovation-plan", (req, res) => {
   const {
     room,
     length,
     width,
     description,
-    condition,
-    style,
-    budget,
   } = req.body || {};
 
   const roomLength = Number(length);
@@ -245,7 +243,6 @@ app.post("/api/renovation-plan", async (req, res) => {
     !room.trim() ||
     typeof description !== "string" ||
     !description.trim() ||
-    room.length > 80 || description.length > 2000 ||
     !Number.isFinite(roomLength) ||
     !Number.isFinite(roomWidth) ||
     roomLength <= 0 ||
@@ -257,28 +254,7 @@ app.post("/api/renovation-plan", async (req, res) => {
     });
   }
 
-  const input = {
-    room: room.trim(),
-    length: roomLength,
-    width: roomWidth,
-    condition: typeof condition === "string" ? condition.trim().slice(0, 1000) : "",
-    description: description.trim(),
-    style: typeof style === "string" ? style.trim().slice(0, 100) : "",
-    budgetEGP: budget !== "" && budget != null && Number.isFinite(Number(budget)) && Number(budget) >= 0 ? Number(budget) : null,
-  };
-
-  let fallbackReason = "";
-  try {
-    const aiPlan = await generateAiPlan(input);
-    return res.json(aiPlan);
-  } catch (error) {
-    // Log a safe diagnostic, never the API token or user description.
-    const status = /^Cloudflare HTTP [0-9]{3}$/.test(error.message) ? error.message : "";
-    console.warn("Renovation AI unavailable:", status || error.name);
-    fallbackReason = status ? `AI service unavailable (${status}).` : "AI service unavailable or returned an incomplete plan.";
-  }
-
-  const text = (description + " " + input.condition).toLowerCase();
+  const text = description.toLowerCase();
 
   const matchingRules = renovationRules.filter((rule) =>
     rule.pattern.test(text)
@@ -287,8 +263,6 @@ app.post("/api/renovation-plan", async (req, res) => {
   if (matchingRules.length === 0) {
     return res.json({
       room: room.trim(),
-      source: "rules",
-      fallbackReason,
       categories: ["General Renovation"],
       steps: [
         {
@@ -327,8 +301,6 @@ app.post("/api/renovation-plan", async (req, res) => {
 
   res.json({
     room: room.trim(),
-    source: "rules",
-    fallbackReason,
 
     categories: matchingRules.map(
       (rule) => rule.category
@@ -351,32 +323,6 @@ app.post("/api/renovation-plan", async (req, res) => {
       ),
     ],
   });
-});
-
-// Generate a concept image only when the user requests it, using the shared free AI quota.
-const conceptLimiter = rateLimit({
-  windowMs: 60 * 1000,
-  limit: 6,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: "Too many image requests. Please wait a minute and try again." },
-});
-app.post("/api/renovation-concept", conceptLimiter, async (req, res) => {
-  const prompt = req.body?.prompt;
-  if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 900) {
-    return res.status(400).json({ error: "A valid renovation concept prompt is required." });
-  }
-  try {
-    return res.json(await generateConcept(prompt.trim()));
-  } catch (error) {
-    const status = /^Cloudflare HTTP [0-9]{3}$/.test(error.message) ? error.message : "";
-    console.warn("Renovation image unavailable:", status || error.name);
-    return res.status(502).json({
-      error: status === "Cloudflare HTTP 429"
-        ? "The AI usage limit may have been reached. Please try again later."
-        : "Image generation is temporarily unavailable" + (status ? " (" + status + ")" : "") + ". You can still use your renovation plan.",
-    });
-  }
 });
 
 // Handle backend errors.
