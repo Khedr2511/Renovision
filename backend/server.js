@@ -8,11 +8,13 @@ const {
   adminRouter,
   sessionMiddleware,
   allowedOrigins,
+  requireUser,
 } = require("./auth");
 const { scanRouter } = require("./roomScan");
 const { generateAiPlan } = require("./renovationAI");
 const { generateConcept } = require("./renovationImages");
 const { rateLimit } = require("express-rate-limit");
+const store = require("./renovationStore");
 
 const app = express();
 const PORT = 5000;
@@ -225,8 +227,45 @@ app.get("/", (req, res) => {
   });
 });
 
+// Private saved-plan requests must use the configured frontend origin and a valid session.
+function renovationOrigin(req, res, next) {
+  res.set("Cache-Control", "no-store");
+  const origin = req.get("Origin");
+  if (origin && !allowedOrigins.includes(origin)) return res.status(403).json({ error: "This website origin is not allowed." });
+  next();
+}
+
+app.get("/api/renovation-plans", renovationOrigin, requireUser, (req, res) => {
+  res.json({ plans: store.listPlans(req.user.id) });
+});
+app.get("/api/renovation-plans/:id", renovationOrigin, requireUser, (req, res) => {
+  const saved = store.getPlan(req.user.id, req.params.id);
+  if (!saved) return res.status(404).json({ error: "Plan not found." });
+  res.json(saved);
+});
+app.patch("/api/renovation-plans/:id", renovationOrigin, requireUser, (req, res) => {
+  const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
+  if (!title || title.length > 100) return res.status(400).json({ error: "Enter a title between 1 and 100 characters." });
+  if (!store.renamePlan(req.user.id, req.params.id, title)) return res.status(404).json({ error: "Plan not found." });
+  res.json({ title });
+});
+app.delete("/api/renovation-plans/:id", renovationOrigin, requireUser, (req, res) => {
+  if (!store.deletePlan(req.user.id, req.params.id)) return res.status(404).json({ error: "Plan not found." });
+  res.json({ deleted: true });
+});
+
+function respondWithPlan(req, res, input, plan) {
+  try {
+    const userId = store.currentUserId(req);
+    return res.json(userId ? store.savePlan(userId, input, plan) : { ...plan, saved: false });
+  } catch (error) {
+    console.error("Renovation plan storage failed:", error.code || error.name);
+    return res.json({ ...plan, saved: false, saveError: "The plan was generated, but could not be saved. Please try again." });
+  }
+}
+
 // Generate a renovation plan.
-app.post("/api/renovation-plan", async (req, res) => {
+app.post("/api/renovation-plan", renovationOrigin, async (req, res) => {
   const {
     room,
     length,
@@ -270,7 +309,7 @@ app.post("/api/renovation-plan", async (req, res) => {
   let fallbackReason = "";
   try {
     const aiPlan = await generateAiPlan(input);
-    return res.json(aiPlan);
+    return respondWithPlan(req, res, input, aiPlan);
   } catch (error) {
     // Log a safe diagnostic, never the API token or user description.
     const status = /^Cloudflare HTTP [0-9]{3}$/.test(error.message) ? error.message : "";
@@ -285,7 +324,7 @@ app.post("/api/renovation-plan", async (req, res) => {
   );
 
   if (matchingRules.length === 0) {
-    return res.json({
+    return respondWithPlan(req, res, input, {
       room: room.trim(),
       source: "rules",
       fallbackReason,
@@ -325,7 +364,7 @@ app.post("/api/renovation-plan", async (req, res) => {
     (first, second) => first.phase - second.phase
   );
 
-  res.json({
+  respondWithPlan(req, res, input, {
     room: room.trim(),
     source: "rules",
     fallbackReason,
@@ -361,13 +400,38 @@ const conceptLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: "Too many image requests. Please wait a minute and try again." },
 });
-app.post("/api/renovation-concept", conceptLimiter, async (req, res) => {
-  const prompt = req.body?.prompt;
+app.post("/api/renovation-concept", renovationOrigin, conceptLimiter, async (req, res) => {
+  let prompt = req.body?.prompt;
+  const planId = req.body?.planId;
+  const index = req.body?.index;
+  let userId = null;
+  if (planId != null) {
+    userId = store.currentUserId(req);
+    if (!userId) return res.status(401).json({ error: "Please log in to generate images for this saved plan." });
+    if (typeof planId !== "string" || ![0,1].includes(index)) return res.status(400).json({ error: "Invalid saved concept request." });
+    const row = store.ownedPlan(userId, planId);
+    if (!row) return res.status(404).json({ error: "Plan not found." });
+    const existing = store.getImage(userId, planId, index);
+    if (existing) return res.json({ ...existing, saved: true });
+    const plan = JSON.parse(row.generated_plan);
+    const concept = plan.conceptPrompts?.[index];
+    if (!concept) return res.status(400).json({ error: "This plan has no matching concept." });
+    prompt = row.room_type + ". " + concept;
+  }
   if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 900) {
     return res.status(400).json({ error: "A valid renovation concept prompt is required." });
   }
   try {
-    return res.json(await generateConcept(prompt.trim()));
+    const image = await generateConcept(prompt.trim());
+    if (planId != null) {
+      try {
+        return res.json({ ...store.saveImage(userId, planId, index, image), saved: true });
+      } catch (error) {
+        console.error("Renovation image storage failed:", error.code || error.name);
+        return res.status(500).json({ error: "The image was generated but could not be saved. Please retry." });
+      }
+    }
+    return res.json({ ...image, saved: false });
   } catch (error) {
     const status = /^Cloudflare HTTP [0-9]{3}$/.test(error.message) ? error.message : "";
     console.warn("Renovation image unavailable:", status || error.name);

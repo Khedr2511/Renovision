@@ -33,6 +33,34 @@ db.exec(`
 
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
+
+  CREATE TABLE IF NOT EXISTS renovation_plans (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    room_type TEXT NOT NULL,
+    length REAL NOT NULL CHECK(length > 0),
+    width REAL NOT NULL CHECK(width > 0),
+    room_condition TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL,
+    preferred_style TEXT NOT NULL DEFAULT '',
+    budget REAL CHECK(budget IS NULL OR budget >= 0),
+    generated_plan TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE INDEX IF NOT EXISTS renovation_plans_owner
+    ON renovation_plans(user_id, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS renovation_images (
+    plan_id TEXT NOT NULL REFERENCES renovation_plans(id) ON DELETE CASCADE,
+    concept_index INTEGER NOT NULL CHECK(concept_index IN (0, 1)),
+    mime_type TEXT NOT NULL CHECK(mime_type IN ('image/png', 'image/jpeg', 'image/webp')),
+    image_data BLOB NOT NULL,
+    model TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(plan_id, concept_index)
+  );
 `);
 
 module.exports = db;

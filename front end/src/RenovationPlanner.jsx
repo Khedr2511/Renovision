@@ -1,6 +1,8 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { ArrowRight, ClipboardList, Hammer, Ruler, UsersRound, Image } from 'lucide-react'
 import './RenovationPlanner.css'
+
+const api = 'http://localhost:5000/api'
 
 const roomTypes = ['Living room', 'Bedroom', 'Kitchen', 'Bathroom', 'Office', 'Other']
 
@@ -18,15 +20,95 @@ export default function RenovationPlanner() {
   const [concepts, setConcepts] = useState([])
   const [imageLoading, setImageLoading] = useState(false)
 
+  const [savedPlans, setSavedPlans] = useState([])
+  const [signedIn, setSignedIn] = useState(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyBusy, setHistoryBusy] = useState(false)
+  const [historyError, setHistoryError] = useState('')
+  const [renameId, setRenameId] = useState(null)
+  const [renameTitle, setRenameTitle] = useState('')
+
+  const loadSavedPlans = useCallback(async () => {
+    try {
+      const response = await fetch(api + '/renovation-plans', { credentials: 'include' })
+      if (response.status === 401) {
+        setSignedIn(false)
+        setSavedPlans([])
+        return
+      }
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Could not load saved plans.')
+      setSignedIn(true)
+      setSavedPlans(data.plans)
+      setHistoryError('')
+    } catch (error) {
+      setHistoryError(error.message || 'Could not load saved plans.')
+    }
+  }, [])
+
+  useEffect(() => { loadSavedPlans() }, [loadSavedPlans])
+
+  async function openSavedPlan(id) {
+    if (loading || imageLoading || historyBusy) return
+    setHistoryBusy(true)
+    setHistoryError('')
+    try {
+      const response = await fetch(api + '/renovation-plans/' + encodeURIComponent(id), { credentials: 'include' })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Could not open the plan.')
+      const input = data.input
+      setRoom(input.room)
+      setLength(String(input.length))
+      setWidth(String(input.width))
+      setCondition(input.condition || '')
+      setDescription(input.description)
+      setStyle(input.style || '')
+      setBudget(input.budget == null ? '' : String(input.budget))
+      setPlan(data.plan)
+      const restored = []
+      for (const image of data.images) restored[image.index] = { image: image.image, saved: true }
+      setConcepts(restored)
+      setError('')
+    } catch (error) {
+      setHistoryError(error.message || 'Could not open the plan.')
+    } finally { setHistoryBusy(false) }
+  }
+
+  async function changeSavedPlan(id, method, title) {
+    if (loading || imageLoading || historyBusy) return
+    setHistoryBusy(true)
+    setHistoryError('')
+    try {
+      const response = await fetch(api + '/renovation-plans/' + encodeURIComponent(id), {
+        credentials: 'include', method,
+        ...(method === 'PATCH' ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }) } : {}),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Could not update the plan.')
+      if (method === 'DELETE' && plan?.planId === id) {
+        setPlan(null)
+        setConcepts([])
+      } else if (method === 'PATCH' && plan?.planId === id) {
+        setPlan(previous => ({ ...previous, title: data.title }))
+      }
+      setRenameId(null)
+      await loadSavedPlans()
+    } catch (error) {
+      setHistoryError(error.message || 'Could not update the plan.')
+    } finally { setHistoryBusy(false) }
+  }
+
+
   async function generatePlan(event) {
     event.preventDefault()
-    if (loading || imageLoading) return
+    if (loading || imageLoading || historyBusy) return
     setLoading(true)
     setError('')
     setPlan(null)
     setConcepts([])
     try {
-      const response = await fetch('http://localhost:5000/api/renovation-plan', {
+      const response = await fetch(api + '/renovation-plan', {
+        credentials: 'include',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ room, length: Number(length), width: Number(width), description: description.trim(), condition: condition.trim(), style, budget }),
@@ -34,6 +116,7 @@ export default function RenovationPlanner() {
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Could not generate a renovation plan.')
       setPlan(data)
+      if (data.saved) await loadSavedPlans()
     } catch (failure) {
       setError(failure instanceof TypeError
         ? 'Could not connect to the backend. Check that it is running.'
@@ -44,7 +127,7 @@ export default function RenovationPlanner() {
   }
 
   async function generateImages() {
-    if (imageLoading || !plan || plan.source !== 'ai') return
+    if (imageLoading || historyBusy || !plan || plan.source !== 'ai') return
     const prompts = (plan.conceptPrompts || []).slice(0, 2)
     if (!prompts.length) return
     setImageLoading(true)
@@ -57,16 +140,17 @@ export default function RenovationPlanner() {
           return next
         })
         try {
-          const response = await fetch('http://localhost:5000/api/renovation-concept', {
+          const response = await fetch(api + '/renovation-concept', {
+            credentials: 'include',
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ prompt: `${plan.room}. ${prompts[i]}` }),
+            body: JSON.stringify(plan.planId ? { planId: plan.planId, index: i } : { prompt: `${plan.room}. ${prompts[i]}` }),
           })
           const data = await response.json()
           if (!response.ok || !data.image) throw new Error(data.error || 'Could not generate the image.')
           setConcepts(previous => {
             const next = [...previous]
-            next[i] = { image: data.image }
+            next[i] = { image: data.image, saved: data.saved }
             return next
           })
         } catch (failure) {
@@ -78,6 +162,7 @@ export default function RenovationPlanner() {
         }
       }
     } finally {
+      if (plan.saved) await loadSavedPlans()
       setImageLoading(false)
     }
   }
@@ -89,6 +174,41 @@ export default function RenovationPlanner() {
         <h1>Plan a renovation</h1>
         <p>Describe your room, what needs fixing and what you would like to change.</p>
       </header>
+      <section className="renovation-card renovation-history" aria-labelledby="renovation-history-heading">
+        <div className="renovation-history-head">
+          <div>
+            <h2 id="renovation-history-heading">My Renovation Plans</h2>
+            <p>{signedIn === true ? `${savedPlans.length} saved plan${savedPlans.length === 1 ? '' : 's'}` : signedIn === false ? 'Log in to automatically save your plans and concept images.' : 'Checking your saved plans…'}</p>
+          </div>
+          {signedIn === false ? <a className="renovation-history-action" href="#/account">Log in</a> :
+            <button type="button" className="renovation-history-action" onClick={() => { setHistoryOpen(!historyOpen); if (!historyOpen) loadSavedPlans() }} aria-expanded={historyOpen}>{historyOpen ? 'Hide plans' : 'View saved plans'}</button>}
+        </div>
+        {historyError && <p className="renovation-error" role="alert">{historyError}</p>}
+        {historyOpen && signedIn === true && (
+          <div className="renovation-history-list">
+            {!savedPlans.length && <p>No saved plans yet. Generate a renovation plan to save it automatically.</p>}
+            {savedPlans.map(item => (
+              <article key={item.id} className="renovation-history-item">
+                <div>
+                  {renameId === item.id ? (
+                    <form className="renovation-rename" onSubmit={event => { event.preventDefault(); changeSavedPlan(item.id, 'PATCH', renameTitle) }}>
+                      <input aria-label="Plan name" maxLength={100} required value={renameTitle} onChange={event => setRenameTitle(event.target.value)} />
+                      <button disabled={historyBusy || loading || imageLoading} type="submit">Save name</button>
+                      <button type="button" onClick={() => setRenameId(null)}>Cancel</button>
+                    </form>
+                  ) : <strong>{item.title}</strong>}
+                  <small>{item.room} · {item.imageCount} saved image{item.imageCount === 1 ? '' : 's'} · {item.createdAt.slice(0, 10)}</small>
+                </div>
+                <div className="renovation-history-buttons">
+                  <button type="button" disabled={loading || imageLoading || historyBusy} onClick={() => openSavedPlan(item.id)}>Open</button>
+                  <button type="button" disabled={loading || imageLoading || historyBusy} onClick={() => { setRenameTitle(item.title); setRenameId(item.id) }}>Rename</button>
+                  <button type="button" disabled={loading || imageLoading || historyBusy} onClick={() => { if (window.confirm('Delete this saved plan and its images?')) changeSavedPlan(item.id, 'DELETE') }}>Delete</button>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
       <div className="renovation-layout">
         <section className="renovation-card" aria-labelledby="renovation-details">
           <h2 id="renovation-details">Project details</h2>
@@ -123,7 +243,7 @@ export default function RenovationPlanner() {
             <label>Budget (EGP, optional)
               <input type="number" min="0" step="any" placeholder="20000" value={budget} onChange={(event) => setBudget(event.target.value)} />
             </label>
-            <button className="renovation-submit" type="submit" disabled={loading || imageLoading}>
+            <button className="renovation-submit" type="submit" disabled={loading || imageLoading || historyBusy}>
               {loading ? 'Generating your plan…' : 'Generate renovation plan'}
               {!loading && <ArrowRight size={19} aria-hidden="true" />}
             </button>
@@ -140,7 +260,8 @@ export default function RenovationPlanner() {
             </div>
           ) : (
             <div className="renovation-plan" aria-live="polite">
-              <p className="renovation-room-name">{plan.room}</p>
+              <p className="renovation-room-name">{plan.title || plan.room}</p>
+              <p className={plan.saved ? 'renovation-save-status' : 'renovation-fallback'} role="status">{plan.saved ? 'Saved to your account' : plan.saveError || 'Not saved — log in before generating a plan to save it.'}</p>
               <p className={plan.source === 'ai' ? 'renovation-ai-status' : 'renovation-fallback'} role="status">
                 {plan.source === 'ai' ? `AI-generated · ${plan.model}` : 'Rule-based backup plan — ' + (plan.fallbackReason || 'AI not connected yet.')}
               </p>
@@ -181,13 +302,13 @@ export default function RenovationPlanner() {
                                   <Image size={28} aria-hidden="true" />
                                   <span>{concept?.loading ? 'Generating image…' : concept?.error || 'Not generated yet'}</span>
                                 </div>}
-                              <figcaption>Concept {index + 1}{concept?.image && <small>AI-generated · FLUX.2 Klein 4B</small>}</figcaption>
+                              <figcaption>Concept {index + 1}{concept?.image && <small>AI-generated · FLUX.2 Klein 4B{concept.saved ? ' · Saved' : ''}</small>}</figcaption>
                             </figure>
                           )
                         })}
                       </div>
                       {!plan.conceptPrompts.slice(0, 2).every((_, i) => concepts[i]?.image) && (
-                        <button type="button" className="renovation-submit renovation-image-button" onClick={generateImages} disabled={imageLoading || loading}>
+                        <button type="button" className="renovation-submit renovation-image-button" onClick={generateImages} disabled={imageLoading || loading || historyBusy}>
                           {imageLoading ? 'Generating renovation concepts…' : concepts.some(item => item?.error) ? 'Retry missing images' : 'Generate concept images'}
                         </button>
                       )}

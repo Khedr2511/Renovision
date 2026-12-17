@@ -59,3 +59,17 @@
 .renovation-concept figcaption small { display: block; color: var(--rp-muted); font-size: 0.75rem; margin-top: 4px; font-weight: 400; }
 .renovation-image-button { width: 100%; }
 @media (max-width: 500px) { .renovation-concept-grid { grid-template-columns: 1fr; } }
+.renovation-history { margin-bottom: 24px; }
+.renovation-history-head { display: flex; align-items: center; gap: 16px; justify-content: space-between; flex-wrap: wrap; }
+.renovation-history-head h2 { margin: 0 0 6px; }
+.renovation-history-head p { margin: 0; color: var(--rp-muted); font-size: 0.93rem; }
+.renovation-history-action, .renovation-history-buttons button, .renovation-rename button { border: 1px solid var(--rp-border); background: #fff; color: var(--rp-blue); border-radius: 7px; padding: 9px 13px; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+.renovation-history-action { background: #e7eff7; }
+.renovation-history-list { margin-top: 16px; display: grid; gap: 10px; }
+.renovation-history-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-top: 1px solid var(--rp-border); padding: 12px 0 0; }
+.renovation-history-item small { display: block; margin-top: 5px; color: var(--rp-muted); }
+.renovation-history-buttons, .renovation-rename { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.renovation-history-buttons button:last-child { color: #a03434; }
+.renovation-history button:disabled { cursor: wait; opacity: 0.6; }
+.renovation-rename input { border: 1px solid var(--rp-border); border-radius: 7px; padding: 9px; font: inherit; max-width: 100%; }
+.renovation-save-status { color: #28634b; background: #e6f3ec; border-radius: 8px; padding: 10px 12px; font-size: 0.9rem; font-weight: 700; }
